@@ -102,3 +102,14 @@ def test_table_row_beats_card_within_report(env):
     assert (j["note"], j["pay"]) == ("table note", "$1")
     raw = json.loads(conn.execute("SELECT raw_row FROM job_sighting LIMIT 1").fetchone()[0])
     assert raw["display"]["note"] == "table note"
+
+
+def test_truncated_table_cell_does_not_overwrite_full_card_value(env):
+    reports, conn, fake = env
+    (reports / "report_2026-10-06.md").write_text("A")
+    fake["A"] = [
+        _row("https://x.com/1", source="card", where="South San Francisco, California, United States"),
+        _row("https://x.com/1", section="Tbl", source="table", where="South San Francisco, Califor"),
+    ]
+    load.ingest_all(conn, reports)
+    assert conn.execute("SELECT where_ FROM job").fetchone()[0].endswith("United States")

@@ -38,6 +38,19 @@ def list_report_files(reports_dir: Path) -> list[tuple[Path, str, str]]:
     return out
 
 
+def _fuller(newer: str | None, older: str | None) -> str | None:
+    """Prefer the newer value, unless it is a truncated prefix of the older one.
+
+    Report tables cut cells at ~28 chars while pick cards carry the full text, so a table row must not
+    overwrite 'South San Francisco, California, ...' with 'South San Francisco, Califor'.
+    """
+    if not newer:
+        return older
+    if older and len(older) > len(newer) and older.startswith(newer.rstrip()):
+        return older
+    return newer
+
+
 def _merge_rows(rows: list[JobRow]) -> dict[str, tuple[JobRow, set[tuple[str, str]], list[dict]]]:
     """Collapse one report's rows by job_key -> (display row, {(section, source)}, raw rows)."""
     merged: dict[str, tuple[JobRow, set[tuple[str, str]], list[dict]]] = {}
@@ -57,12 +70,12 @@ def _merge_rows(rows: list[JobRow]) -> dict[str, tuple[JobRow, set[tuple[str, st
                 url=r.url or best.url,
                 section=r.section,
                 source=r.source,
-                where=r.where or best.where,
-                pay=r.pay or best.pay,
+                where=_fuller(r.where, best.where),
+                pay=_fuller(r.pay, best.pay),
                 labels=r.labels or best.labels,
                 verdict=r.verdict or best.verdict,
                 appeal=r.appeal if r.appeal is not None else best.appeal,
-                note=r.note or best.note,
+                note=_fuller(r.note, best.note),
                 raw=r.raw,
             )
         merged[k] = (best, secs, raws)

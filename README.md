@@ -1,0 +1,40 @@
+# Job Tracker
+
+Local web app over the weekly job reports in `~/job-reports/` (written by the Hermes `jobsearch` profile).
+
+- **Jobs**: every job from every report's tables and numbered pick cards, deduped by posting URL, with `date found` (first report) and `last seen`. Sort, text filter, verdict and date-found filters.
+- **Reports**: the raw reports, rendered (raw HTML disabled; scraped text is untrusted).
+
+Plan: `docs/plans/v1-plan.md` · API contract: `docs/api.md`.
+
+## Run
+
+```bash
+cd frontend && npm install && npm run build      # once, and after UI changes
+cd ../backend && python3 -m venv .venv && env -u PYTHONPATH .venv/bin/pip install -e '.[dev]'
+env -u PYTHONPATH .venv/bin/python -m jobtracker  # http://127.0.0.1:8765
+```
+
+New reports are picked up at startup or with the **Rescan reports** button.
+
+Dev UI with hot reload: keep the backend running, then `cd frontend && npm run dev` → http://127.0.0.1:5173.
+
+## Test
+
+```bash
+cd backend && env -u PYTHONPATH .venv/bin/pytest -q && env -u PYTHONPATH .venv/bin/ruff check .
+cd frontend && npm run build && npm run lint
+```
+
+`env -u PYTHONPATH` matters inside Hermes sessions: Hermes exports a PYTHONPATH that shadows this venv.
+
+## Settings (env vars)
+
+`JOBTRACKER_REPORTS_DIR` (default `~/job-reports`), `JOBTRACKER_DB` (default `data/jobtracker.db`),
+`JOBTRACKER_PORT` (default 8765).
+
+## Security model
+
+Binds 127.0.0.1 only. Every request needs an allowlisted `Host` (DNS-rebinding defence); mutating
+requests also need an allowlisted `Origin` and `Content-Type: application/json`. This matters because
+v1.1 adds a button that starts a Hermes agent.

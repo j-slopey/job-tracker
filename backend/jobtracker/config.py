@@ -28,7 +28,6 @@ ALLOWED_HOSTS = {
     f"localhost:{PORT}",
     f"127.0.0.1:{DEV_UI_PORT}",
     f"localhost:{DEV_UI_PORT}",
-    "testserver",
 }
 ALLOWED_ORIGINS = {
     f"http://127.0.0.1:{PORT}",
