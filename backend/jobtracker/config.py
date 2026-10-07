@@ -22,7 +22,14 @@ PORT = int(os.environ.get("JOBTRACKER_PORT", "8765"))
 DEV_UI_PORT = 5173
 
 # Host header allowlist (DNS-rebinding defence) and Origin allowlist for mutating requests.
-ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}", "testserver"}
+# The Vite dev proxy forwards the browser's Host (changeOrigin=false), so the dev UI port is allowed too.
+ALLOWED_HOSTS = {
+    f"127.0.0.1:{PORT}",
+    f"localhost:{PORT}",
+    f"127.0.0.1:{DEV_UI_PORT}",
+    f"localhost:{DEV_UI_PORT}",
+    "testserver",
+}
 ALLOWED_ORIGINS = {
     f"http://127.0.0.1:{PORT}",
     f"http://localhost:{PORT}",
