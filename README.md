@@ -19,6 +19,20 @@ New reports are picked up at startup or with the **Rescan reports** button.
 
 Dev UI with hot reload: keep the backend running, then `cd frontend && npm run dev` → http://127.0.0.1:5173.
 
+## Use from other devices on your network
+
+```bash
+JOBTRACKER_HOST=0.0.0.0 env -u PYTHONPATH .venv/bin/python -m jobtracker   # listen on the LAN
+env -u PYTHONPATH .venv/bin/python -m jobtracker --link                     # print sign-in links
+```
+
+Open one of the printed links once on each phone or laptop. It sets a long-lived cookie, and after that
+`http://<this machine's IP>:8765` just works. This machine itself never needs the link.
+- The token is in `data/access_token` (mode 0600). To revoke all devices, delete the file and restart;
+  a new token is created.
+- Extra names (e.g. a DNS name): `JOBTRACKER_LAN_NAMES=jobs.home.arpa`.
+- Traffic is plain HTTP, so don't use this on untrusted Wi-Fi.
+
 ## Test
 
 ```bash
@@ -35,6 +49,7 @@ cd frontend && npm run build && npm run lint
 
 ## Security model
 
-Binds 127.0.0.1 only. Every request needs an allowlisted `Host` (DNS-rebinding defence); mutating
-requests also need an allowlisted `Origin` and `Content-Type: application/json`. This matters because
-v1.1 adds a button that starts a Hermes agent.
+Binds 127.0.0.1 by default. Every request needs an allowlisted `Host` (DNS-rebinding defence).
+Requests from other devices also need the access-token cookie. Mutating requests also need an
+allowlisted `Origin` and `Content-Type: application/json`. This matters because v1.1 adds a button
+that starts a Hermes agent.

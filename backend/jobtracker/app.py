@@ -16,7 +16,13 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from . import config, db
 from .ingest import load
 from .render import render_markdown
-from .security import LocalOnlyMiddleware
+from .security import LocalOnlyMiddleware, load_or_create_token
+
+
+def token_path(db_path: Path) -> Path:
+    """The LAN access token lives next to the DB (data/access_token, mode 0600)."""
+    return db_path.parent / "access_token"
+
 
 log = logging.getLogger("uvicorn.error")  # uvicorn configures this one, so INFO lines are visible
 
@@ -57,6 +63,7 @@ def create_app(
     db_path: Path | None = None,
     reports_dir: Path | None = None,
     static_dir: Path | None = None,
+    access_token: str | None = None,
 ) -> FastAPI:
     db_path = db_path if db_path is not None else config.db_path()
     reports_dir = reports_dir if reports_dir is not None else config.reports_dir()
@@ -65,6 +72,7 @@ def create_app(
 
     conn = db.connect(db_path)
     lock = threading.Lock()
+    token = access_token if access_token is not None else load_or_create_token(token_path(db_path))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -86,7 +94,7 @@ def create_app(
                 conn.close()
 
     app = FastAPI(title="job-tracker", lifespan=lifespan)
-    app.add_middleware(LocalOnlyMiddleware)
+    app.add_middleware(LocalOnlyMiddleware, token=token)
     app.state.conn = conn
     app.state.lock = lock
     app.state.reports_dir = reports_dir

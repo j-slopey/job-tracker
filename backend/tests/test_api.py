@@ -14,6 +14,7 @@ from jobtracker.models import JobRow
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BASE = "http://127.0.0.1:8765"  # a production-allowed Host; config has no test-only hosts
+LOOPBACK = ("127.0.0.1", 50000)  # requests from this machine need no access token
 LOCAL = {"Origin": "http://localhost:5173", "Content-Type": "application/json"}
 
 JOB_KEYS = {
@@ -60,7 +61,7 @@ def env(tmp_path, monkeypatch):
             reports_dir=reports,
             static_dir=kw.pop("static_dir", tmp_path / "no-dist"),
         )
-        return TestClient(app, base_url=BASE)
+        return TestClient(app, base_url=BASE, client=LOOPBACK)
 
     return reports, fake, make_client
 
@@ -307,7 +308,7 @@ def test_end_to_end_real_parser_on_fixtures(tmp_path):
     for f in FIXTURES.glob("report_*.md"):
         shutil.copy(f, reports / f.name)
     app = create_app(db_path=tmp_path / "e2e.db", reports_dir=reports, static_dir=tmp_path / "nodist")
-    with TestClient(app, base_url=BASE) as c:
+    with TestClient(app, base_url=BASE, client=LOOPBACK) as c:
         res = c.post("/api/rescan", headers=LOCAL, json={}).json()
         # startup ingest already imported both, so the explicit rescan is a no-op
         assert res["imported"] == []
