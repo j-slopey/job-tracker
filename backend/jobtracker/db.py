@@ -1,0 +1,66 @@
+"""SQLite schema and connection. Ingest owns report/job/job_sighting; users own job_user."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS report (
+    id INTEGER PRIMARY KEY,
+    filename TEXT NOT NULL UNIQUE,
+    report_date TEXT NOT NULL,          -- YYYY-MM-DD
+    kind TEXT NOT NULL,                 -- weekly | midweek
+    sha256 TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job (
+    id INTEGER PRIMARY KEY,
+    job_key TEXT NOT NULL UNIQUE,
+    url TEXT,
+    company TEXT NOT NULL,
+    title TEXT NOT NULL,
+    where_ TEXT,
+    pay TEXT,
+    labels TEXT NOT NULL DEFAULT '[]',  -- JSON array
+    verdict TEXT,
+    appeal INTEGER,
+    note TEXT,
+    date_found TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_sighting (
+    job_id INTEGER NOT NULL REFERENCES job(id) ON DELETE CASCADE,
+    report_id INTEGER NOT NULL REFERENCES report(id) ON DELETE CASCADE,
+    section TEXT NOT NULL,
+    source TEXT NOT NULL,
+    raw_row TEXT NOT NULL,              -- JSON object
+    PRIMARY KEY (job_id, report_id, section)
+);
+CREATE TABLE IF NOT EXISTS job_user (
+    job_id INTEGER PRIMARY KEY REFERENCES job(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'new',
+    notes TEXT,
+    updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS resume_request (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES job(id),
+    kanban_task_id TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    status_cache TEXT,
+    output_dir TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.executescript(SCHEMA)
+    return conn
