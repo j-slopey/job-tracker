@@ -41,11 +41,50 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
   "where": "Lincoln, NE, United States;", "pay": "$76,000 — $127,000",
   "labels": ["below floor"], "verdict": "Reach", "appeal": 6,
   "note": "Asks 2–3 yrs …", "date_found": "2026-10-06", "last_seen": "2026-10-06",
-  "sections": ["🏈 Football watch"], "report_count": 1
+  "sections": ["🏈 Football watch"], "report_count": 1,
+  "stage": "found", "notes": null, "stage_updated_at": null,
+  "resume": null
 }]}
 ```
 `sections` = distinct sections from sightings in the job's **last_seen** report.
 `report_count` = number of distinct reports the job was seen in.
+
+### Pipeline fields (v1.1)
+- `stage`: one of `found | interested | applied | interviewing | offer | rejected | archived`.
+  Every job starts as `found`. Any stage can move to any other (including back to `found`).
+- `notes`: James's free-text notes (string or null). `stage_updated_at`: ISO-8601 UTC or null.
+- `resume`: `null` or a **ResumeInfo** object:
+```json
+{"request_id": 3, "status": "running", "kanban_task_id": "t_ab12cd34", "kanban_status": "running",
+ "folder": "xaira_lab-automation-robotics-engineer",
+ "files": [{"name": "James_Slopey_Resume_Xaira.pdf",
+            "url": "/api/resume-files/xaira_lab-automation-robotics-engineer/James_Slopey_Resume_Xaira.pdf"}],
+ "summary": null, "error": null, "updated_at": "2026-10-07T07:12:00+00:00"}
+```
+  - `status`: `queued` (task waiting for the dispatcher) | `running` | `done` | `failed` (blocked, crashed,
+    archived) | `existing` (no request from this app, but a tailored folder for this posting already
+    exists on disk). `request_id`/`kanban_task_id` are null for `existing`.
+  - `files`: deliverables in the folder, ordered PDF first, then `tailoring-notes.md`,
+    `requirements-map.md`, `posting.md`, `preview.png`, then the rest. Empty until produced.
+  - `summary`: the worker's completion summary (done) — `error`: the failure reason (failed).
+  - The backend refreshes queued/running requests from Kanban every ~20 s; the UI should refetch
+    `/api/jobs` every 20 s while any job's resume is `queued` or `running`.
+
+## PATCH /api/jobs/{id}
+Body: any of `{"stage": "...", "notes": "..."}` (same JSON/Origin rules as every mutating call).
+Returns the full updated Job object. 404 unknown id; 422 invalid stage.
+
+## POST /api/jobs/{id}/resume
+Body `{}`. Starts a resume-tailoring run on the `jobsearch` Hermes profile (Kanban task). Returns the
+full Job object with `resume.status = "queued"`.
+- 409 if a request for this job is already `queued`/`running`.
+- 422 if the job has no http(s) URL.
+- 503 `{"detail": "..."}` if the Hermes CLI call failed.
+Re-running after `done`/`failed`/`existing` is allowed and starts a fresh run.
+
+## GET /api/resume-files/{folder}/{name}
+Serves a file from `~/resume-building/tailored/<folder>/`. Only `.pdf .md .tex .png .txt`; PDFs and
+images inline. Anything else, path tricks, or missing files → 404.
 
 ## POST /api/rescan
 Body `{}`. Calls `jobtracker.ingest.load.ingest_all(conn, config.reports_dir())`.
