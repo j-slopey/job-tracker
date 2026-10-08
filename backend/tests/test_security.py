@@ -26,7 +26,12 @@ def lan_app(tmp_path, monkeypatch):
     reports = tmp_path / "reports"
     reports.mkdir()
     return create_app(
-        db_path=tmp_path / "t.db", reports_dir=reports, static_dir=tmp_path / "nodist", access_token=TOKEN
+        db_path=tmp_path / "t.db",
+        reports_dir=reports,
+        static_dir=tmp_path / "nodist",
+        access_token=TOKEN,
+        tailored_dir=tmp_path / "tailored",
+        poll_interval=None,
     )
 
 

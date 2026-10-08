@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS job_sighting (
 );
 CREATE TABLE IF NOT EXISTS job_user (
     job_id INTEGER PRIMARY KEY REFERENCES job(id) ON DELETE CASCADE,
-    status TEXT NOT NULL DEFAULT 'new',
+    status TEXT NOT NULL DEFAULT 'found',  -- pipeline stage (API name: stage)
     notes TEXT,
     updated_at TEXT
 );
@@ -48,12 +48,27 @@ CREATE TABLE IF NOT EXISTS resume_request (
     job_id INTEGER NOT NULL REFERENCES job(id),
     kanban_task_id TEXT,
     idempotency_key TEXT NOT NULL UNIQUE,
-    status_cache TEXT,
-    output_dir TEXT,
+    status_cache TEXT,                  -- queued | running | done | failed
+    output_dir TEXT,                    -- folder name under the tailored root
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    kanban_status TEXT,
+    summary TEXT,
+    error TEXT
 );
 """
+
+# Columns added after v1; ALTERed into databases created before them.
+_ADDED_COLUMNS = {"resume_request": ["kanban_status TEXT", "summary TEXT", "error TEXT"]}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in _ADDED_COLUMNS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col in cols:
+            if col.split()[0] not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
+    conn.commit()
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -63,4 +78,5 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn

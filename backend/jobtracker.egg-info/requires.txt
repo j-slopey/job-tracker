@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+markdown-it-py
+
+[dev]
+pytest
+httpx
+ruff
