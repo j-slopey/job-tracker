@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   columnFilteringFeature,
   createColumnHelper,
@@ -11,7 +11,8 @@ import {
   type FilterFn,
   type SortFn,
 } from '@tanstack/react-table'
-import { getJobs, rescan, type Job, type RescanResult } from '../api'
+import { rescan, updateJob, type Job, type RescanResult, type Stage } from '../api'
+import { errMsg, useJobs } from '../jobsStore'
 
 // ---- TanStack Table v9 setup (features/columns live at module scope: stable inputs) ----
 
@@ -62,7 +63,64 @@ const globalFilter: FilterFn<Features, Job> = (row, id, query: string) =>
 
 const helper = createColumnHelper<Features, Job>()
 
-const columns = helper.columns([
+function ActionsCell({ job }: { job: Job }) {
+  const { applyJob } = useJobs()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const move = async (stage: Stage) => {
+    setBusy(true)
+    setError(null)
+    try {
+      applyJob(await updateJob(job.id, { stage }))
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="row-actions">
+      <button
+        type="button"
+        className="btn-small"
+        disabled={busy || job.stage === 'interested'}
+        onClick={() => move('interested')}
+      >
+        ☆ Interested
+      </button>
+      <button
+        type="button"
+        className="btn-small"
+        disabled={busy || job.stage === 'archived'}
+        onClick={() => move('archived')}
+      >
+        Archive
+      </button>
+      {error && (
+        <span className="inline-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
+
+const actionsColumn = helper.display({
+  id: 'actions',
+  header: 'Actions',
+  cell: ({ row }) => <ActionsCell job={row.original} />,
+})
+
+const stageColumn = helper.accessor((j) => j.stage, {
+  id: 'stage',
+  header: 'Stage',
+  sortFn: textSort,
+  cell: (info) => <span className="chip">{info.getValue()}</span>,
+})
+
+const dataColumns = helper.columns([
   helper.accessor((j) => j.date_found, {
     id: 'date_found',
     header: 'Date found',
@@ -171,6 +229,9 @@ const columns = helper.columns([
   }),
 ])
 
+const foundColumns = helper.columns([actionsColumn, ...dataColumns])
+const allColumns = helper.columns([actionsColumn, stageColumn, ...dataColumns])
+
 const NO_JOBS: Job[] = []
 
 // ---- Page ----
@@ -182,44 +243,29 @@ type RescanState =
   | { status: 'error'; message: string }
 
 export default function JobsPage() {
-  const [jobs, setJobs] = useState<Job[] | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const { jobs: allJobs, loadError, refresh } = useJobs()
+  const [showPipeline, setShowPipeline] = useState(false)
   const [rescanState, setRescanState] = useState<RescanState>({ status: 'idle' })
 
-  const loadJobs = useCallback(async () => {
-    try {
-      setJobs(await getJobs())
-      setLoadError(null)
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : String(e))
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    getJobs().then(
-      (j) => !cancelled && setJobs(j),
-      (e: unknown) => !cancelled && setLoadError(e instanceof Error ? e.message : String(e)),
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const jobs = useMemo(
+    () => (allJobs ? (showPipeline ? allJobs : allJobs.filter((j) => j.stage === 'found')) : null),
+    [allJobs, showPipeline],
+  )
 
   const onRescan = async () => {
     setRescanState({ status: 'running' })
     try {
       const result = await rescan()
       setRescanState({ status: 'done', result })
-      await loadJobs()
+      await refresh()
     } catch (e) {
-      setRescanState({ status: 'error', message: e instanceof Error ? e.message : String(e) })
+      setRescanState({ status: 'error', message: errMsg(e) })
     }
   }
 
   const table = useTable({
     features,
-    columns,
+    columns: showPipeline ? allColumns : foundColumns,
     data: jobs ?? NO_JOBS,
     globalFilterFn: globalFilter,
     getColumnCanGlobalFilter: (column: { id: string }) => GLOBAL_FILTER_COLUMNS.has(column.id),
@@ -283,6 +329,14 @@ export default function JobsPage() {
             ))}
           </select>
         </label>
+        <label className="show-pipeline">
+          <input
+            type="checkbox"
+            checked={showPipeline}
+            onChange={(e) => setShowPipeline(e.target.checked)}
+          />
+          Show jobs already in the pipeline
+        </label>
         <span className="count">{jobs ? `${shown} of ${jobs.length} jobs` : ''}</span>
         <button type="button" onClick={onRescan} disabled={rescanState.status === 'running'}>
           {rescanState.status === 'running' ? 'Rescanning…' : 'Rescan reports'}
@@ -293,7 +347,12 @@ export default function JobsPage() {
 
       {loadError && <p className="state error">Failed to load jobs: {loadError}</p>}
       {!jobs && !loadError && <p className="state">Loading jobs…</p>}
-      {jobs && jobs.length === 0 && <p className="state">No jobs yet — click Rescan.</p>}
+      {allJobs && allJobs.length === 0 && <p className="state">No jobs yet — click Rescan.</p>}
+      {allJobs && allJobs.length > 0 && jobs && jobs.length === 0 && (
+        <p className="state">
+          No jobs in the Found stage — tick “Show jobs already in the pipeline” to see the rest.
+        </p>
+      )}
 
       {jobs && jobs.length > 0 && (
         <div className="table-wrap">

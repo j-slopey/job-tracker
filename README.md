@@ -10,12 +10,32 @@ Plan: `docs/plans/v1-plan.md` · API contract: `docs/api.md`.
 ## Run
 
 ```bash
+scripts/start.sh             # install deps if needed, rebuild the UI if it changed, serve on the LAN
+scripts/start.sh --local     # same, but 127.0.0.1 only
+scripts/start.sh --rebuild   # force a frontend rebuild
+scripts/start.sh --link      # print the sign-in links for other devices (starts nothing)
+scripts/dev.sh               # development: backend + Vite hot reload → http://127.0.0.1:5173
+```
+
+`start.sh` works from any directory and serves everything (API + UI) at http://127.0.0.1:8765, plus
+`http://<this machine's IP>:8765` for other devices (see below). It creates `backend/.venv` and runs
+`npm ci` when needed (also when `backend/pyproject.toml` or `frontend/package-lock.json` change),
+runs `npm run build` only when `frontend/` sources are newer than `frontend/dist`, and refuses to
+start if the port is taken. Ctrl-C stops it. It honours `JOBTRACKER_PORT` and `JOBTRACKER_HOST`.
+Both scripts run Python with `PYTHONPATH` unset.
+
+`dev.sh` runs the backend on 127.0.0.1:8765 and Vite on 127.0.0.1:5173 (it proxies `/api`) in one
+terminal; Ctrl-C stops both. The ports are fixed, so stop any running `start.sh` first.
+
+New reports are picked up at startup or with the **Rescan reports** button.
+
+### Manual steps (fallback)
+
+```bash
 cd frontend && npm install && npm run build      # once, and after UI changes
 cd ../backend && python3 -m venv .venv && env -u PYTHONPATH .venv/bin/pip install -e '.[dev]'
 env -u PYTHONPATH .venv/bin/python -m jobtracker  # http://127.0.0.1:8765
 ```
-
-New reports are picked up at startup or with the **Rescan reports** button.
 
 Dev UI with hot reload: keep the backend running, then `cd frontend && npm run dev` → http://127.0.0.1:5173.
 

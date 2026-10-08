@@ -3,6 +3,36 @@
 
 export type Verdict = 'Strong' | 'Good' | 'Reach'
 
+export const STAGES = [
+  'found',
+  'interested',
+  'applied',
+  'interviewing',
+  'offer',
+  'rejected',
+  'archived',
+] as const
+export type Stage = (typeof STAGES)[number]
+
+export type ResumeStatus = 'queued' | 'running' | 'done' | 'failed' | 'existing'
+
+export interface ResumeFile {
+  name: string
+  url: string // relative, e.g. /api/resume-files/<folder>/<name>
+}
+
+export interface ResumeInfo {
+  request_id: number | null
+  status: ResumeStatus
+  kanban_task_id: string | null
+  kanban_status: string | null
+  folder: string | null
+  files: ResumeFile[]
+  summary: string | null
+  error: string | null
+  updated_at: string | null
+}
+
 export interface Job {
   id: number
   job_key: string
@@ -19,6 +49,10 @@ export interface Job {
   last_seen: string
   sections: string[]
   report_count: number
+  stage: Stage
+  notes: string | null
+  stage_updated_at: string | null
+  resume: ResumeInfo | null
 }
 
 export type ReportKind = 'weekly' | 'midweek'
@@ -60,10 +94,32 @@ async function errorFromResponse(res: Response): Promise<Error> {
   return new Error(`${res.status}${detail ? ` ${detail}` : ''}`)
 }
 
+export const AUTH_MESSAGE =
+  'Not signed in: this device must open the sign-in link first. ' +
+  'The server prints it when you run `python -m jobtracker --link`; open that link in this browser, then reload.'
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
+  if (res.status === 401) throw new Error(AUTH_MESSAGE)
   if (!res.ok) throw await errorFromResponse(res)
   return (await res.json()) as T
+}
+
+// The backend rejects mutating calls without Content-Type: application/json (403).
+function sendJson<T>(url: string, method: 'POST' | 'PATCH', body: unknown): Promise<T> {
+  return request<T>(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateJob(id: number, patch: { stage?: Stage; notes?: string }): Promise<Job> {
+  return sendJson<Job>(`/api/jobs/${id}`, 'PATCH', patch)
+}
+
+export function startResume(id: number): Promise<Job> {
+  return sendJson<Job>(`/api/jobs/${id}/resume`, 'POST', {})
 }
 
 export async function getJobs(): Promise<Job[]> {

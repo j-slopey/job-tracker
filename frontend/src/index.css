@@ -16,6 +16,8 @@
   --reach-fg: #7a4b00;
   --chip-bg: #e6e8ec;
   --error: #b3261e;
+  --fail-bg: #f9d6d3;
+  --fail-fg: #8c1d18;
   font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--fg);
   background: var(--bg);
@@ -39,6 +41,8 @@
     --reach-fg: #ffd98a;
     --chip-bg: #2d343d;
     --error: #ff8a80;
+    --fail-bg: #5a1f1b;
+    --fail-fg: #ffb4ab;
   }
 }
 
@@ -56,7 +60,8 @@ a {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -437,4 +442,263 @@ p.error {
   padding: 0 12px;
   border-left: 3px solid var(--border);
   color: var(--muted);
+}
+
+/* ---- pipeline ---- */
+
+.nav-badge {
+  margin-left: 6px;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.show-pipeline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-small {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.btn-primary,
+.btn-link.btn-primary {
+  display: inline-block;
+  padding: 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btn-link.btn-primary {
+  padding: 3px 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 150px;
+}
+
+.jobs-table .col-actions {
+  white-space: nowrap;
+}
+
+.inline-error {
+  margin: 4px 0 0;
+  color: var(--error);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.column {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+}
+
+.column h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.stage-details {
+  margin-top: 16px;
+}
+
+.stage-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.card {
+  min-width: 0;
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.card-grid .card {
+  margin-bottom: 0;
+}
+
+.card-company {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.card-title {
+  overflow-wrap: anywhere;
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 6px 0;
+  font-size: 12px;
+}
+
+.card-stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.card-stage select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.resume-block {
+  margin: 8px 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.resume-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+
+.file-link {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.resume-summary {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.resume-summary summary {
+  cursor: pointer;
+}
+
+.resume-summary p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-id {
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+}
+
+.pill-queued,
+.pill-existing {
+  background: var(--chip-bg);
+  color: var(--fg);
+}
+
+.pill-running {
+  background: var(--good-bg);
+  color: var(--good-fg);
+}
+
+.pill-done {
+  background: var(--strong-bg);
+  color: var(--strong-fg);
+}
+
+.pill-failed {
+  background: var(--fail-bg);
+  color: var(--fail-fg);
+}
+
+.pulse {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+.card-notes textarea {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  resize: vertical;
+}
+
+.note-status {
+  display: block;
+  min-height: 16px;
+  font-size: 11px;
+}
+
+@media (max-width: 900px) {
+  .board {
+    grid-template-columns: 1fr;
+  }
+
+  .topnav {
+    gap: 12px;
+  }
+
+  .toolbar input[type='search'] {
+    width: 100%;
+  }
+
+  .card-stage select,
+  .card-stage button,
+  .btn-small,
+  .card-notes textarea {
+    font-size: 16px; /* avoid iOS zoom-on-focus; keeps tap targets usable */
+  }
+
+  .btn-small {
+    padding: 4px 10px;
+  }
 }
