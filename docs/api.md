@@ -69,6 +69,33 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
   - `summary`: the worker's completion summary (done) — `error`: the failure reason (failed).
   - The backend refreshes queued/running requests from Kanban every ~20 s; the UI should refetch
     `/api/jobs` every 20 s while any job's resume is `queued` or `running`.
+  - Revisions (v1.2) add these ResumeInfo fields:
+```json
+{"kind": "revision", "revision": 2, "feedback": "Lead with the Gazebo plugin; drop iCode",
+ "versions": [{"name": "v2", "created_at": "2026-10-09T01:00:00+00:00",
+               "files": [{"name": "James_Slopey_Resume_Xaira.pdf",
+                          "url": "/api/resume-files/xaira_lab-automation-robotics-engineer/versions/v2/James_Slopey_Resume_Xaira.pdf"}]},
+              {"name": "v1", "created_at": "…", "files": […]}],
+ "history": [{"request_id": 7, "kind": "revision", "feedback": "Lead with…", "status": "running",
+              "summary": null, "error": null, "created_at": "…"},
+             {"request_id": 3, "kind": "initial", "feedback": null, "status": "done", "summary": "…",
+              "error": null, "created_at": "…"}]}
+```
+    - `kind`/`feedback`: of the latest request (`kind` is `"existing"` and `feedback` null for on-disk
+      folders the app never requested). `revision`: number of revision requests made so far (0 = first draft).
+    - `versions`: earlier drafts, newest first. A snapshot is taken right before each revision, so
+      `v1` is the draft that the first revision started from. `files` are the current files: the
+      draft being worked on or the latest result.
+    - `history`: every request for this job, newest first.
+
+## POST /api/jobs/{id}/resume/revise
+Body `{"feedback": "<what to change>"}` (1–4000 chars after trimming). Snapshots the current files to
+`versions/v<N>/`, then starts a revision run on the same folder (a Kanban task whose parent is the
+previous task when there is one). Returns the full Job object with `resume.status = "queued"` and
+`resume.kind = "revision"`.
+- 409 if a run is already `queued`/`running`, or if there's no resume to revise (status not
+  `done`/`existing`).
+- 422 if feedback is empty or too long. 503 if the Hermes CLI call failed (the snapshot is removed again).
 
 ## PATCH /api/jobs/{id}
 Body: any of `{"stage": "...", "notes": "..."}` (same JSON/Origin rules as every mutating call).
@@ -85,6 +112,8 @@ Re-running after `done`/`failed`/`existing` is allowed and starts a fresh run.
 ## GET /api/resume-files/{folder}/{name}
 Serves a file from `~/resume-building/tailored/<folder>/`. Only `.pdf .md .tex .png .txt`; PDFs and
 images inline. Anything else, path tricks, or missing files → 404.
+`GET /api/resume-files/{folder}/versions/{version}/{name}` serves snapshot files the same way
+(`version` must match `v<digits>`).
 
 ## POST /api/rescan
 Body `{}`. Calls `jobtracker.ingest.load.ingest_all(conn, config.reports_dir())`.
