@@ -102,7 +102,8 @@ def _resume_info(reqs: list, existing_folder: str | None, tailored: Path) -> dic
             "error": req["error"],
             "updated_at": req["updated_at"],
             "kind": req["kind"] or "initial",
-            "revision": sum(1 for r in reqs if r["kind"] == "revision"),
+            # Failed attempts don't count, so a retried revision keeps its number.
+            "revision": sum(1 for r in reqs if r["kind"] == "revision" and r["status_cache"] != "failed"),
             "feedback": req["feedback"],
             "versions": resumes.list_versions(folder, tailored) if folder else [],
             "history": [_history_entry(r) for r in reqs],
@@ -449,10 +450,23 @@ def create_app(
         current = job["resume"]
         if current and current["status"] in ACTIVE_RESUME:
             raise HTTPException(409, "a resume run for this job is already in progress")
-        if not current or current["status"] not in ("done", "existing") or not current["files"]:
+        # A failed *revision* leaves the previous good draft in place, so it can be retried; a failed
+        # first draft has nothing finished to revise (use Re-run instead).
+        revisable = current and (
+            current["status"] in ("done", "existing")
+            or (current["status"] == "failed" and current["kind"] == "revision")
+        )
+        if not revisable or not current["files"]:
             raise HTTPException(409, "there is no finished resume to revise yet")
-        # Link to the previous card so its completion summary reaches the worker (Kanban parent handoff).
-        parent = current["kanban_task_id"] if current["kanban_status"] == "done" else None
+        # Link to the last card that finished, so its completion summary reaches the worker (Kanban
+        # parent handoff). None for folders that predate the app.
+        with lock:
+            row = conn.execute(
+                "SELECT kanban_task_id FROM resume_request WHERE job_id=? AND kanban_status='done' "
+                "ORDER BY id DESC LIMIT 1",
+                (job_id,),
+            ).fetchone()
+        parent = row["kanban_task_id"] if row else None
         revision = current["revision"] + 1
         return launch(
             job, kind="revision", folder=current["folder"], feedback=feedback, parent=parent,

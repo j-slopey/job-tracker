@@ -82,7 +82,8 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
               "error": null, "created_at": "…"}]}
 ```
     - `kind`/`feedback`: of the latest request (`kind` is `"existing"` and `feedback` null for on-disk
-      folders the app never requested). `revision`: number of revision requests made so far (0 = first draft).
+      folders the app never requested). `revision`: number of revision requests made so far, not
+      counting failed ones (0 = first draft).
     - `versions`: earlier drafts, newest first. A snapshot is taken right before each revision, so
       `v1` is the draft that the first revision started from. `files` are the current files: the
       draft being worked on or the latest result.
@@ -94,7 +95,8 @@ Body `{"feedback": "<what to change>"}` (1–4000 chars after trimming). Snapsho
 previous task when there is one). Returns the full Job object with `resume.status = "queued"` and
 `resume.kind = "revision"`.
 - 409 if a run is already `queued`/`running`, or if there's no resume to revise (status not
-  `done`/`existing`).
+  `done`/`existing`, and not a `failed` revision — a failed revision can be retried; a failed first
+  draft can't be revised, use Re-run).
 - 422 if feedback is empty or too long. 503 if the Hermes CLI call failed (the snapshot is removed again).
 
 ## PATCH /api/jobs/{id}

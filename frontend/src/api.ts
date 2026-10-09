@@ -21,6 +21,26 @@ export interface ResumeFile {
   url: string // relative, e.g. /api/resume-files/<folder>/<name>
 }
 
+export type ResumeKind = 'initial' | 'revision' | 'existing'
+
+/** An earlier draft snapshot (taken right before a revision). */
+export interface ResumeVersion {
+  name: string // "v1", "v2", …
+  created_at: string
+  files: ResumeFile[]
+}
+
+/** One request (first draft or revision) made for this job's resume. */
+export interface ResumeHistoryEntry {
+  request_id: number
+  kind: ResumeKind
+  feedback: string | null
+  status: ResumeStatus
+  summary: string | null
+  error: string | null
+  created_at: string
+}
+
 export interface ResumeInfo {
   request_id: number | null
   status: ResumeStatus
@@ -31,6 +51,12 @@ export interface ResumeInfo {
   summary: string | null
   error: string | null
   updated_at: string | null
+  // Revisions (v1.2)
+  kind: ResumeKind // of the latest request
+  revision: number // revision requests made so far (0 = first draft)
+  feedback: string | null // of the latest request
+  versions: ResumeVersion[] // earlier drafts, newest first
+  history: ResumeHistoryEntry[] // every request, newest first
 }
 
 export interface Job {
@@ -120,6 +146,10 @@ export function updateJob(id: number, patch: { stage?: Stage; notes?: string }):
 
 export function startResume(id: number): Promise<Job> {
   return sendJson<Job>(`/api/jobs/${id}/resume`, 'POST', {})
+}
+
+export function reviseResume(id: number, feedback: string): Promise<Job> {
+  return sendJson<Job>(`/api/jobs/${id}/resume/revise`, 'POST', { feedback })
 }
 
 export async function getJobs(): Promise<Job[]> {

@@ -138,3 +138,31 @@ def test_version_files_reject_bad_paths(done_draft, path):
     client, _, _, _, jid, _ = done_draft
     client.post(f"/api/jobs/{jid}/resume/revise", headers=JSON, json={"feedback": "x"})
     assert client.get(path).status_code == 404
+
+
+def test_failed_revision_can_be_retried_with_same_number_and_last_done_parent(done_draft):
+    client, app, kanban, _, jid, first_tid = done_draft
+    rev = client.post(f"/api/jobs/{jid}/resume/revise", headers=JSON, json={"feedback": "one"}).json()[
+        "resume"
+    ]
+    kanban.states[rev["kanban_task_id"]] = TaskState("blocked", "failed", None, "build failed")
+    app.state.refresh_resumes()
+    failed = _job(client, jid)["resume"]
+    assert (failed["status"], failed["kind"], failed["revision"]) == ("failed", "revision", 0)
+    retry = client.post(f"/api/jobs/{jid}/resume/revise", headers=JSON, json={"feedback": "one"})
+    assert retry.status_code == 200, retry.text
+    res = retry.json()["resume"]
+    assert res["revision"] == 1 and "REVISION 1" in kanban.created[-1]["body"]
+    assert kanban.created[-1]["parent"] == first_tid  # last task that finished, not the failed one
+    assert [v["name"] for v in res["versions"]] == ["v2", "v1"]
+
+
+def test_failed_first_draft_cannot_be_revised(env):  # noqa: F811
+    client, app, kanban, tailored, jobs = env
+    jid = jobs["Acme Robotics"]["id"]
+    tid = client.post(f"/api/jobs/{jid}/resume", headers=JSON, json={}).json()["resume"]["kanban_task_id"]
+    (tailored / FOLDER / "partial.tex").write_text("half")
+    kanban.states[tid] = TaskState("blocked", "failed", None, "posting closed")
+    app.state.refresh_resumes()
+    r = client.post(f"/api/jobs/{jid}/resume/revise", headers=JSON, json={"feedback": "x"})
+    assert r.status_code == 409
