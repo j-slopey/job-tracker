@@ -78,7 +78,10 @@ class KanbanClient:
         except json.JSONDecodeError as e:
             raise KanbanError(f"hermes kanban {args[0]} returned non-JSON output") from e
 
-    def create_resume_task(self, *, title: str, body: str, workspace: Path, idempotency_key: str) -> str:
+    def create_resume_task(
+        self, *, title: str, body: str, workspace: Path, idempotency_key: str, parent: str | None = None
+    ) -> str:
+        parent_args = ["--parent", parent] if parent else []
         data = self._cli(
             "create", title,
             "--assignee", ASSIGNEE,
@@ -88,6 +91,7 @@ class KanbanClient:
             "--idempotency-key", idempotency_key,
             "--max-runtime", MAX_RUNTIME,
             "--created-by", "job-tracker",
+            *parent_args,
             "--json",
         )  # fmt: skip
         task_id = data.get("id")

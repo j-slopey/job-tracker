@@ -53,11 +53,8 @@ SELECT s.job_id, r.report_date, r.kind, s.section
 FROM job_sighting s JOIN report r ON r.id = s.report_id
 """
 
-_LATEST_REQUESTS_SQL = """
-SELECT * FROM resume_request WHERE id IN (SELECT MAX(id) FROM resume_request GROUP BY job_id)
-"""
-
 _NOT_BUILT = "frontend not built: run npm run build in frontend/"
+MAX_FEEDBACK = 4000
 
 
 def _now() -> str:
@@ -77,8 +74,22 @@ def _newest_sections(rows) -> dict[int, list[str]]:
     return {job_id: sorted(secs) for job_id, (_, secs) in best.items()}
 
 
-def _resume_info(req, existing_folder: str | None, tailored: Path) -> dict | None:
-    if req is not None:
+def _history_entry(req) -> dict:
+    return {
+        "request_id": req["id"],
+        "kind": req["kind"] or "initial",
+        "feedback": req["feedback"],
+        "status": req["status_cache"] or "queued",
+        "summary": req["summary"],
+        "error": req["error"],
+        "created_at": req["created_at"],
+    }
+
+
+def _resume_info(reqs: list, existing_folder: str | None, tailored: Path) -> dict | None:
+    """reqs: this job's resume requests, newest first."""
+    if reqs:
+        req = reqs[0]
         folder = req["output_dir"]
         return {
             "request_id": req["id"],
@@ -90,6 +101,11 @@ def _resume_info(req, existing_folder: str | None, tailored: Path) -> dict | Non
             "summary": req["summary"],
             "error": req["error"],
             "updated_at": req["updated_at"],
+            "kind": req["kind"] or "initial",
+            "revision": sum(1 for r in reqs if r["kind"] == "revision"),
+            "feedback": req["feedback"],
+            "versions": resumes.list_versions(folder, tailored) if folder else [],
+            "history": [_history_entry(r) for r in reqs],
         }
     if existing_folder:
         return {
@@ -102,6 +118,11 @@ def _resume_info(req, existing_folder: str | None, tailored: Path) -> dict | Non
             "summary": None,
             "error": None,
             "updated_at": None,
+            "kind": "existing",
+            "revision": 0,
+            "feedback": None,
+            "versions": resumes.list_versions(existing_folder, tailored),
+            "history": [],
         }
     return None
 
@@ -153,7 +174,9 @@ def create_app(
         with lock:
             rows = conn.execute(_JOBS_SQL.format(where=where), args).fetchall()
             sections = _newest_sections(conn.execute(_SECTIONS_SQL).fetchall())
-            requests = {r["job_id"]: r for r in conn.execute(_LATEST_REQUESTS_SQL)}
+            requests: dict[int, list] = {}
+            for req in conn.execute("SELECT * FROM resume_request ORDER BY id DESC"):
+                requests.setdefault(req["job_id"], []).append(req)
         existing = resumes.existing_folders(tailored)
         jobs = []
         for r in rows:
@@ -178,7 +201,7 @@ def create_app(
                     "stage": stage,
                     "notes": r["notes"],
                     "stage_updated_at": r["stage_updated_at"],
-                    "resume": _resume_info(requests.get(r["id"]), existing.get(r["job_key"]), tailored),
+                    "resume": _resume_info(requests.get(r["id"], []), existing.get(r["job_key"]), tailored),
                 }
             )
         return jobs
@@ -332,26 +355,16 @@ def create_app(
                 conn.execute("UPDATE job_user SET notes=? WHERE job_id=?", (notes, job_id))
         return one_job(job_id)
 
-    @app.post("/api/jobs/{job_id}/resume")
-    def start_resume(job_id: int) -> dict:
-        job = one_job(job_id)
-        url = job["url"] or ""
-        if not url.lower().startswith(("http://", "https://")):
-            raise HTTPException(422, "this job has no posting URL to tailor against")
-        current = job["resume"]
-        if current and current["status"] in ACTIVE_RESUME:
-            raise HTTPException(409, "a resume run for this job is already in progress")
-        # Re-runs write into the folder that already exists for this posting, so files stay together.
-        folder = current["folder"] if current and current["folder"] else None
-        folder = folder or resumes.folder_name(job["company"], job["title"])
-        folder_path = tailored / folder
-        with lock:
-            notes = _report_notes(conn, job)
-        body = resumes.task_body(job, folder_path, notes)
+    def launch(job: dict, *, kind: str, folder: str, body_for, feedback: str | None = None,
+               parent: str | None = None) -> dict:  # fmt: skip
+        """Reserve a request row, (revision: snapshot the draft), create the Kanban task.
 
-        # Reserve the request row first (as 'queued') so a double-click gets 409, then call the CLI
-        # without holding the DB lock. The key is unique per request (a counter would collide with old
-        # Kanban tasks if the DB were ever reset, and Kanban would hand back the old task).
+        The row is reserved first (as 'queued') so a double-click gets 409; the CLI runs without the DB
+        lock. The idempotency key is unique per request: a counter would collide with old Kanban tasks
+        if the DB were ever reset, and Kanban would hand back the old task.
+        """
+        job_id = job["id"]
+        folder_path = tailored / folder
         key = f"jobtracker-resume:{job_id}:{uuid.uuid4().hex}"
         with lock, conn:
             if conn.execute(
@@ -359,28 +372,42 @@ def create_app(
                 (job_id,),
             ).fetchone():
                 raise HTTPException(409, "a resume run for this job is already in progress")
-            cur = conn.execute(
+            req_id = conn.execute(
                 "INSERT INTO resume_request(job_id, idempotency_key, status_cache, output_dir, created_at, "
-                "updated_at) VALUES (?, ?, 'queued', ?, ?, ?)",
-                (job_id, key, folder, _now(), _now()),
-            )
-            req_id = cur.lastrowid
+                "updated_at, kind, feedback) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)",
+                (job_id, key, folder, _now(), _now(), kind, feedback),
+            ).lastrowid
+        snapshot = None
         try:
             folder_path.mkdir(parents=True, exist_ok=True)
-            task_id = kanban.create_resume_task(
-                title=f"Tailor resume: {job['company']} — {job['title']}",
-                body=body,
-                workspace=folder_path,
-                idempotency_key=key,
+            if kind == "revision":
+                snapshot = resumes.snapshot_version(folder_path)
+            title = (
+                f"{'Revise' if kind == 'revision' else 'Tailor'} resume: {job['company']} — {job['title']}"
             )
+            args = {"title": title, "body": body_for(folder_path, snapshot), "workspace": folder_path,
+                    "idempotency_key": key}  # fmt: skip
+            try:
+                task_id = kanban.create_resume_task(**args, parent=parent)
+            except KanbanError:
+                if not parent:
+                    raise
+                # The parent card may have been archived or deleted; the link is a nice-to-have.
+                log.warning(
+                    "resume request %s: create with --parent %s failed; retrying without", req_id, parent
+                )
+                task_id = kanban.create_resume_task(**args)
         except (KanbanError, OSError) as e:
+            if snapshot:
+                resumes.remove_version(folder_path, snapshot)
             with lock, conn:
                 conn.execute("DELETE FROM resume_request WHERE id=?", (req_id,))
             raise HTTPException(503, str(e)) from None
         with lock, conn:
             conn.execute(
-                "UPDATE resume_request SET kanban_task_id=?, kanban_status='ready', updated_at=? WHERE id=?",
-                (task_id, _now(), req_id),
+                "UPDATE resume_request SET kanban_task_id=?, kanban_status='ready', version_dir=?, "
+                "updated_at=? WHERE id=?",
+                (task_id, snapshot, _now(), req_id),
             )
             # Asking for a resume implies interest: pull the job out of 'found'.
             conn.execute("INSERT OR IGNORE INTO job_user(job_id, status) VALUES (?, 'found')", (job_id,))
@@ -388,12 +415,51 @@ def create_app(
                 "UPDATE job_user SET status='interested', updated_at=? WHERE job_id=? AND status='found'",
                 (_now(), job_id),
             )
-        log.info("resume request %s: kanban task %s for job %s", req_id, task_id, job_id)
+        log.info("resume %s request %s: kanban task %s for job %s", kind, req_id, task_id, job_id)
         return one_job(job_id)
 
-    @app.get("/api/resume-files/{folder}/{name}")
-    def resume_file(folder: str, name: str):
-        path = resumes.resolve_file(folder, name, tailored)
+    def require_url(job: dict) -> None:
+        if not (job["url"] or "").lower().startswith(("http://", "https://")):
+            raise HTTPException(422, "this job has no posting URL to tailor against")
+
+    @app.post("/api/jobs/{job_id}/resume")
+    def start_resume(job_id: int) -> dict:
+        job = one_job(job_id)
+        require_url(job)
+        current = job["resume"]
+        if current and current["status"] in ACTIVE_RESUME:
+            raise HTTPException(409, "a resume run for this job is already in progress")
+        # Re-runs write into the folder that already exists for this posting, so files stay together.
+        folder = (current or {}).get("folder") or resumes.folder_name(job["company"], job["title"])
+        with lock:
+            notes = _report_notes(conn, job)
+        return launch(job, kind="initial", folder=folder,
+                      body_for=lambda path, _snap: resumes.task_body(job, path, notes))  # fmt: skip
+
+    @app.post("/api/jobs/{job_id}/resume/revise")
+    def revise_resume(job_id: int, payload: Annotated[dict, Body()]) -> dict:
+        job = one_job(job_id)
+        feedback = payload.get("feedback")
+        if not isinstance(feedback, str) or not feedback.strip():
+            raise HTTPException(422, "feedback is required")
+        feedback = feedback.strip()
+        if len(feedback) > MAX_FEEDBACK:
+            raise HTTPException(422, f"feedback is limited to {MAX_FEEDBACK} characters")
+        require_url(job)
+        current = job["resume"]
+        if current and current["status"] in ACTIVE_RESUME:
+            raise HTTPException(409, "a resume run for this job is already in progress")
+        if not current or current["status"] not in ("done", "existing") or not current["files"]:
+            raise HTTPException(409, "there is no finished resume to revise yet")
+        # Link to the previous card so its completion summary reaches the worker (Kanban parent handoff).
+        parent = current["kanban_task_id"] if current["kanban_status"] == "done" else None
+        revision = current["revision"] + 1
+        return launch(
+            job, kind="revision", folder=current["folder"], feedback=feedback, parent=parent,
+            body_for=lambda path, snap: resumes.revision_body(job, path, feedback, revision, snap),
+        )  # fmt: skip
+
+    def serve(path: Path | None) -> FileResponse:
         if path is None:
             raise HTTPException(404, "file not found")
         media = _MEDIA.get(path.suffix.lower(), "text/plain; charset=utf-8")
@@ -404,6 +470,14 @@ def create_app(
             content_disposition_type="inline",
             headers={"X-Content-Type-Options": "nosniff"},
         )
+
+    @app.get("/api/resume-files/{folder}/{name}")
+    def resume_file(folder: str, name: str):
+        return serve(resumes.resolve_file(folder, name, tailored))
+
+    @app.get("/api/resume-files/{folder}/versions/{version}/{name}")
+    def resume_version_file(folder: str, version: str, name: str):
+        return serve(resumes.resolve_file(folder, name, tailored, version=version))
 
     @app.post("/api/rescan")
     def rescan() -> dict:

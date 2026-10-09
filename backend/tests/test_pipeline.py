@@ -22,12 +22,17 @@ class FakeKanban:
         self.created: list[dict] = []
         self.states: dict[str, TaskState] = {}
         self.fail_create = False
+        self.missing_parents: set[str] = set()
 
-    def create_resume_task(self, *, title, body, workspace: Path, idempotency_key):
+    def create_resume_task(self, *, title, body, workspace: Path, idempotency_key, parent=None):
         if self.fail_create:
             raise KanbanError("hermes kanban create failed: boom")
+        if parent and parent in self.missing_parents:
+            raise KanbanError(f"unknown parent {parent}")
         tid = f"t_{len(self.created):08x}"
-        self.created.append({"title": title, "body": body, "workspace": workspace, "key": idempotency_key})
+        self.created.append(
+            {"title": title, "body": body, "workspace": workspace, "key": idempotency_key, "parent": parent}
+        )
         self.states[tid] = TaskState("ready", "queued", None, None)
         return tid
 

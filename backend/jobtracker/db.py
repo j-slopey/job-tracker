@@ -54,12 +54,24 @@ CREATE TABLE IF NOT EXISTS resume_request (
     updated_at TEXT NOT NULL,
     kanban_status TEXT,
     summary TEXT,
-    error TEXT
+    error TEXT,
+    kind TEXT NOT NULL DEFAULT 'initial', -- initial | revision
+    feedback TEXT,                      -- James's revision request (revision only)
+    version_dir TEXT                    -- snapshot taken before this revision, e.g. v2
 );
 """
 
 # Columns added after v1; ALTERed into databases created before them.
-_ADDED_COLUMNS = {"resume_request": ["kanban_status TEXT", "summary TEXT", "error TEXT"]}
+_ADDED_COLUMNS = {
+    "resume_request": [
+        "kanban_status TEXT",
+        "summary TEXT",
+        "error TEXT",
+        "kind TEXT NOT NULL DEFAULT 'initial'",
+        "feedback TEXT",
+        "version_dir TEXT",
+    ]
+}
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
