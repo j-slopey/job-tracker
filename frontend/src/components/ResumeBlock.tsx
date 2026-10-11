@@ -15,8 +15,8 @@ export default function ResumeBlock({ job }: { job: Job }) {
 
   const run = async () => {
     const ok = window.confirm(
-      `Start a tailored-resume run for ${job.company} — ${job.title}? ` +
-        'It runs the jobsearch agent on this machine (~30–60 min, uses API quota).',
+      `Start a tailored-resume run for ${job.company}, ${job.title}? ` +
+        'It runs the jobsearch agent on this machine (about 30 to 60 min, uses API quota).',
     )
     if (!ok) return
     setBusy(true)
