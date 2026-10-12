@@ -200,7 +200,7 @@ const dataColumns = helper.columns([
     header: 'Role',
     sortFn: textSort,
     cell: ({ row }) => {
-      const { url, title, company, where } = row.original
+      const { url, title, company, where, source } = row.original
       return (
         <div className="role">
           <span className="role-title clamp" title={title}>
@@ -211,6 +211,14 @@ const dataColumns = helper.columns([
               </a>
             ) : (
               title
+            )}
+            {source === 'manual' && (
+              <>
+                {' '}
+                <span className="chip chip-manual" title="Added by URL, not from a report">
+                  manual
+                </span>
+              </>
             )}
           </span>
           {/* Shown instead of the Company (and then Where) column when the table is narrow. */}

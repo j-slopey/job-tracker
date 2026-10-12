@@ -67,6 +67,10 @@ cd frontend && npm run build && npm run lint
 `JOBTRACKER_REPORTS_DIR` (default `~/job-reports`), `JOBTRACKER_DB` (default `data/jobtracker.db`),
 `JOBTRACKER_PORT` (default 8765).
 
+Add job by URL (`+ Add job`): `JOBTRACKER_EXTRACT_MODEL` (default `claude-haiku-5-5`, run through
+`hermes -p jobsearch chat` with no tools), `JOBTRACKER_EXTRACT_LLM=0` to skip the model (ATS APIs + JSON-LD
+only). The worker instructions for resume runs are editable templates in `backend/jobtracker/briefs/`.
+
 ## Security model
 
 Binds 127.0.0.1 by default. Every request needs an allowlisted `Host` (DNS-rebinding defence).

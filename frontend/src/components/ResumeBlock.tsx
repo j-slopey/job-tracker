@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { reviseResume, startResume, type Job, type ResumeInfo } from '../api'
 import { errMsg, useJobs } from '../jobsStore'
+import { useEngineProblem } from '../settingsStore'
 import ResumeHistory from './ResumeHistory'
 import RevisionForm from './RevisionForm'
 
@@ -8,12 +9,16 @@ const isPdf = (name: string) => name.toLowerCase().endsWith('.pdf')
 
 export default function ResumeBlock({ job }: { job: Job }) {
   const { applyJob } = useJobs()
+  const engineProblem = useEngineProblem() // null when the resume engine can be used
+  const blocked = engineProblem !== null
+  const engineTitle = engineProblem ?? undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const resume = job.resume
 
   const run = async () => {
+    if (blocked) return
     const ok = window.confirm(
       `Start a tailored-resume run for ${job.company}, ${job.title}? ` +
         'It runs the jobsearch agent on this machine (about 30 to 60 min, uses API quota).',
@@ -39,6 +44,7 @@ export default function ResumeBlock({ job }: { job: Job }) {
   }
 
   const retryRevision = async (feedback: string) => {
+    if (blocked) return
     setBusy(true)
     setError(null)
     try {
@@ -56,19 +62,26 @@ export default function ResumeBlock({ job }: { job: Job }) {
     </p>
   )
 
+  const engineNote = blocked && (
+    <p className="muted engine-note">Resume engine unavailable: {engineProblem}</p>
+  )
+
   const requestChanges = (
     <button
       type="button"
       className="btn-primary btn-small"
       aria-expanded={formOpen}
-      disabled={busy}
+      disabled={busy || blocked}
+      title={engineTitle}
       onClick={() => setFormOpen((o) => !o)}
     >
       Request changes
     </button>
   )
 
-  const form = formOpen && <RevisionForm onSubmit={revise} onCancel={() => setFormOpen(false)} />
+  const form = formOpen && !blocked && (
+    <RevisionForm onSubmit={revise} onCancel={() => setFormOpen(false)} />
+  )
 
   return (
     <div className="resume-block">
@@ -81,9 +94,16 @@ export default function ResumeBlock({ job }: { job: Job }) {
     if (!resume) {
       return (
         <>
-          <button type="button" className="btn-small" disabled={busy} onClick={run}>
+          <button
+            type="button"
+            className="btn-small"
+            disabled={busy || blocked}
+            title={engineTitle}
+            onClick={run}
+          >
             {busy ? 'Starting…' : 'Tailor resume'}
           </button>
+          {engineNote}
           {errorLine}
         </>
       )
@@ -119,22 +139,36 @@ export default function ResumeBlock({ job }: { job: Job }) {
                 <button
                   type="button"
                   className="btn-primary btn-small"
-                  disabled={busy || !resume.feedback}
+                  disabled={busy || blocked || !resume.feedback}
+                  title={engineTitle}
                   onClick={() => retryRevision(resume.feedback ?? '')}
                 >
                   {busy ? 'Starting…' : 'Retry revision'}
                 </button>
                 {requestChanges}
-                <button type="button" className="btn-small btn-secondary" disabled={busy} onClick={run}>
+                <button
+                  type="button"
+                  className="btn-small btn-secondary"
+                  disabled={busy || blocked}
+                  title={engineTitle}
+                  onClick={run}
+                >
                   Re-run
                 </button>
               </>
             ) : (
-              <button type="button" className="btn-small" disabled={busy} onClick={run}>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={busy || blocked}
+                title={engineTitle}
+                onClick={run}
+              >
                 {busy ? 'Starting…' : 'Retry'}
               </button>
             )}
           </div>
+          {engineNote}
           {form}
           {errorLine}
         </>
@@ -183,10 +217,17 @@ export default function ResumeBlock({ job }: { job: Job }) {
         </div>
         <div className="resume-links">
           {requestChanges}
-          <button type="button" className="btn-small btn-secondary" disabled={busy} onClick={run}>
+          <button
+            type="button"
+            className="btn-small btn-secondary"
+            disabled={busy || blocked}
+            title={engineTitle}
+            onClick={run}
+          >
             {busy ? 'Starting…' : 'Re-run'}
           </button>
         </div>
+        {engineNote}
         {form}
         {resume.summary && (
           <details className="resume-summary">

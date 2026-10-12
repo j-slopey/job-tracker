@@ -1467,6 +1467,197 @@ button.btn-secondary:hover:not(:disabled) {
   padding-left: 12px;
 }
 
+/* ---- add job ---- */
+
+.btn-add {
+  margin-left: auto;
+}
+
+.chip-manual {
+  background: var(--good-bg);
+  color: var(--good-fg);
+  font-weight: 600;
+}
+
+.engine-note {
+  margin: 6px 0 0;
+  font-size: 11px;
+}
+
+.toast-top {
+  top: calc(var(--nav-h) + 10px);
+  bottom: auto;
+}
+
+.add-dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+
+.add-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.add-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 0;
+}
+
+.add-dialog-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.add-form {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+
+.add-form p {
+  margin: 0;
+}
+
+.add-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.form-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.form-row label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.form-row input[type='text'],
+.form-row select,
+.form-row textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--bg);
+}
+
+.form-row input[type='text'],
+.form-row select {
+  height: 32px;
+}
+
+.form-row textarea {
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.form-row input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.form-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.add-hint {
+  font-size: 12px;
+}
+
+.add-url {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.add-url-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-fetching {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 0.8s linear infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.callout {
+  padding: 8px 10px;
+  border-radius: var(--r);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.callout ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.callout-warn {
+  background: var(--reach-bg);
+  color: var(--reach-fg);
+}
+
+.callout-info {
+  background: var(--good-bg);
+  color: var(--good-fg);
+}
+
+.callout-info a {
+  color: inherit;
+  font-weight: 600;
+}
+
 /* ---- small screens ---- */
 
 @media (max-width: 900px) {
@@ -1485,13 +1676,25 @@ button.btn-secondary:hover:not(:disabled) {
   .card-stage button,
   .btn-small,
   .card-notes textarea,
-  .revision-form textarea {
+  .revision-form textarea,
+  .form-row input[type='text'],
+  .form-row select,
+  .form-row textarea {
     font-size: 16px;
   }
 
   input[type='search'],
   select {
     height: 36px;
+  }
+
+  .form-row input[type='text'],
+  .form-row select {
+    height: 36px;
+  }
+
+  .form-pair {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .btn-small {

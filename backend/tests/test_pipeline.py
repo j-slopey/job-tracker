@@ -1,4 +1,4 @@
-"""Pipeline stages + resume requests, with a fake Kanban client (no Hermes calls)."""
+"""Pipeline stages + resume requests via HermesKanbanEngine with a fake Kanban client (no Hermes calls)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from jobtracker.app import create_app
+from jobtracker.engines import HermesKanbanEngine
 from jobtracker.ingest import parse
 from jobtracker.kanban import KanbanError, TaskState
 from jobtracker.models import JobRow
@@ -60,7 +61,7 @@ def env(tmp_path, monkeypatch):
         reports_dir=reports,
         static_dir=tmp_path / "nodist",
         access_token="tok",
-        kanban_client=kanban,
+        engine=HermesKanbanEngine(kanban, check_install=False),
         tailored_dir=tailored,
         poll_interval=None,
     )
