@@ -1,13 +1,21 @@
-"""Tailored-resume folders: naming, discovery of existing ones, deliverable listing, task body."""
+"""Tailored-resume folders: naming, discovery of existing ones, deliverable listing, task body.
+
+Layout: ~/resume-building/tailored/<employer>_<short-role>_<posting-id>/ holding the PDF
+(James_Slopey_Resume_<Employer>_<Role>.pdf, named by the resume-tailoring skill) and its .tex/.md
+companions, e.g. amazon_sde-robotics-early-career_10567489/. See folder_name().
+"""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from string import Template
+from urllib.parse import parse_qsl, urlsplit
 
 from .ingest.keys import normalize_url
 
@@ -21,15 +29,153 @@ def tailored_root() -> Path:
     return Path(os.environ.get("JOBTRACKER_TAILORED_DIR", "~/resume-building/tailored")).expanduser()
 
 
-def _slug(s: str, limit: int) -> str:
-    s = re.sub(r"\([^)]*\)", " ", s.lower())  # drop parentheticals: "(New Grad)", "(Remote)"
-    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
-    return s[:limit].rstrip("-") or "x"
+# ---- folder naming -------------------------------------------------------------------------------
+#
+# A tailored folder is <employer>_<short-role>_<posting-id>, e.g. amazon_sde-robotics-early-career_10567489.
+# The employer groups one company's folders together, the role keeps it readable, and the posting id
+# keeps two same-title postings at one employer apart (and traces the folder back to its posting).
+
+# Multi-brand / long-name employers -> the slug James's folders use. Keys are slugs (parentheticals
+# already dropped). Easy to extend: add a line.
+EMPLOYER_ALIASES = {
+    "amazon-robotics": "amazon",
+    "aws": "amazon",
+    "amazon-web-services": "amazon",
+    "katalyst-space-technologies": "katalyst",
+    "southwest-research-institute": "swri",
+}
+EMPLOYER_PREFIX_ALIASES = {"amazon": "amazon"}  # "amazon-<anything>" -> amazon
+_LEGAL_SUFFIXES = {"inc", "llc", "corp", "corporation", "co", "ltd", "plc", "gmbh"}
+
+# Phrase -> abbreviation, applied to the title's word sequence (longest phrases first).
+ROLE_ABBREVIATIONS = {
+    ("software", "development", "engineer"): "sde",
+    ("software", "dev", "engineer"): "sde",
+    ("software", "engineer"): "swe",
+    ("software", "engineering"): "swe",
+    ("machine", "learning"): "ml",
+    ("artificial", "intelligence"): "ai",
+}
+_ROLE_FILLER = {"and", "the", "of", "for", "a", "an"}
+_ROLE_OPTIONAL = [("early", "career"), ("new", "grad")]  # dropped only when the role is too long
+_YEAR_RE = re.compile(r"^20[0-9]{2}$")
+EMPLOYER_MAX, ROLE_MAX, ID_MAX = 30, 40, 24
+
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 
 
-def folder_name(company: str, title: str) -> str:
-    """Matches the resume-tailoring skill's layout: <company-slug>_<role-slug>."""
-    return f"{_slug(company, 40)}_{_slug(title, 60)}"
+def _ascii(s: str) -> str:
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+
+
+def _words(s: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", _ascii(s).lower())
+
+
+def _cap(words: list[str], limit: int) -> str:
+    """Join words with '-', cut at a word boundary so the result fits in `limit`."""
+    out = ""
+    for w in words:
+        cand = f"{out}-{w}" if out else w
+        if len(cand) > limit:
+            break
+        out = cand
+    return out or "-".join(words)[:limit].rstrip("-")
+
+
+def employer_slug(company: str) -> str:
+    """Parent-company slug: parentheticals and legal suffixes dropped, then EMPLOYER_ALIASES."""
+    words = _words(re.sub(r"\([^)]*\)", " ", company))
+    while len(words) > 1 and words[-1] in _LEGAL_SUFFIXES:
+        words.pop()
+    slug = "-".join(words)
+    if slug in EMPLOYER_ALIASES:
+        return EMPLOYER_ALIASES[slug]
+    for prefix, alias in EMPLOYER_PREFIX_ALIASES.items():
+        if slug == prefix or slug.startswith(prefix + "-"):
+            return alias
+    return _cap(words, EMPLOYER_MAX) or "x"
+
+
+def _abbreviate(words: list[str]) -> list[str]:
+    phrases = sorted(ROLE_ABBREVIATIONS, key=len, reverse=True)
+    out, i = [], 0
+    while i < len(words):
+        for p in phrases:
+            if tuple(words[i : i + len(p)]) == p:
+                out.append(ROLE_ABBREVIATIONS[p])
+                i += len(p)
+                break
+        else:
+            out.append(words[i])
+            i += 1
+    return out
+
+
+def _drop_phrase(words: list[str], phrase: tuple[str, ...]) -> list[str]:
+    n = len(phrase)
+    for i in range(len(words) - n + 1):
+        if tuple(words[i : i + n]) == phrase:
+            return words[:i] + words[i + n :]
+    return words
+
+
+def role_slug(title: str) -> str:
+    """Short, readable, deterministic slug of a job title (<= ROLE_MAX chars)."""
+    # "Computer Scientist / Engineer / Research Engineer - X": alternatives -> keep the first one.
+    segments = [seg.split(" / ")[0] for seg in re.split(r"\s+-\s+|,", title)]
+    text = " ".join(segments).replace("C++", "cpp").replace("c++", "cpp").replace("C#", "csharp")
+    words = [w for w in _words(text) if w not in _ROLE_FILLER and not _YEAR_RE.match(w)]
+    words = _abbreviate(words)
+    for phrase in _ROLE_OPTIONAL:
+        if len("-".join(words)) <= ROLE_MAX:
+            break
+        words = _drop_phrase(words, phrase)
+    return _cap(words, ROLE_MAX) or "role"
+
+
+def posting_id(url: str) -> str:
+    """Short id of the posting, from the ATS URL when recognisable, else a hash of the normalized URL."""
+    parts = urlsplit((url or "").strip())
+    host = parts.netloc.lower()
+    segs = [s for s in parts.path.split("/") if s]
+    query = {k.lower(): v for k, v in parse_qsl(parts.query)}
+
+    def clean(s: str) -> str:
+        return re.sub(r"[^a-z0-9-]+", "-", s.lower()).strip("-")[:ID_MAX]
+
+    if host.endswith("amazon.jobs"):
+        m = re.search(r"/jobs/([0-9]+)(?:/|$)", parts.path)
+        if m:
+            return m.group(1)
+    if query.get("gh_jid", "").isdigit():
+        return query["gh_jid"]
+    if "greenhouse.io" in host:
+        m = re.search(r"/jobs/([0-9]+)(?:/|$)", parts.path)
+        if m:
+            return m.group(1)
+    if "ashbyhq.com" in host or "lever.co" in host:
+        m = _UUID_RE.search(parts.path)
+        if m:
+            return m.group(0)[:8].lower()
+    if "myworkdayjobs.com" in host and segs:
+        m = re.search(r"_(J?R-?[0-9][0-9-]*)$", segs[-1], re.I)
+        if m:
+            return clean(m.group(1))
+    if "ultipro.com" in host or "ukg" in host:
+        opp = query.get("opportunityid", "")
+        if opp:
+            return clean(opp)[:8]
+    if host.endswith("swri.org") and query.get("job_cd"):
+        return clean(query["job_cd"])
+    if segs and segs[-1].isdigit():
+        return clean(segs[-1])
+    return hashlib.sha1(normalize_url(url or "").encode()).hexdigest()[:8]
+
+
+def folder_name(company: str, title: str, url: str) -> str:
+    """<employer>_<short-role>_<posting-id>, e.g. amazon_sde-robotics-early-career_10567489."""
+    return f"{employer_slug(company)}_{role_slug(title)}_{posting_id(url)}"
 
 
 def existing_folders(root: Path | None = None) -> dict[str, str]:

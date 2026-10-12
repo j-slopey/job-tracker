@@ -528,7 +528,9 @@ def create_app(
         if current and current["status"] in ACTIVE_RESUME:
             raise HTTPException(409, "a resume run for this job is already in progress")
         # Re-runs write into the folder that already exists for this posting, so files stay together.
-        folder = (current or {}).get("folder") or resumes.folder_name(job["company"], job["title"])
+        folder = (current or {}).get("folder") or resumes.folder_name(
+            job["company"], job["title"], job["url"]
+        )
         with lock:
             notes = _report_notes(conn, job)
             posting = conn.execute("SELECT text FROM job_posting WHERE job_id=?", (job_id,)).fetchone()

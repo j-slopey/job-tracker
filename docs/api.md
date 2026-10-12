@@ -56,9 +56,9 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
 - `resume`: `null` or a **ResumeInfo** object:
 ```json
 {"request_id": 3, "status": "running", "kanban_task_id": "t_ab12cd34", "kanban_status": "running",
- "folder": "xaira_lab-automation-robotics-engineer",
- "files": [{"name": "James_Slopey_Resume_Xaira.pdf",
-            "url": "/api/resume-files/xaira_lab-automation-robotics-engineer/James_Slopey_Resume_Xaira.pdf"}],
+ "folder": "xaira-therapeutics_lab-automation-robotics-engineer_5212689007",
+ "files": [{"name": "James_Slopey_Resume_Xaira_Robotics-Engineer.pdf",
+            "url": "/api/resume-files/xaira-therapeutics_lab-automation-robotics-engineer_5212689007/James_Slopey_Resume_Xaira_Robotics-Engineer.pdf"}],
  "summary": null, "error": null, "updated_at": "2026-10-07T07:12:00+00:00"}
 ```
   - `status`: `queued` (task waiting for the dispatcher) | `running` | `done` | `failed` (blocked, crashed,
@@ -73,8 +73,8 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
 ```json
 {"kind": "revision", "revision": 2, "feedback": "Lead with the Gazebo plugin; drop iCode",
  "versions": [{"name": "v2", "created_at": "2026-10-09T01:00:00+00:00",
-               "files": [{"name": "James_Slopey_Resume_Xaira.pdf",
-                          "url": "/api/resume-files/xaira_lab-automation-robotics-engineer/versions/v2/James_Slopey_Resume_Xaira.pdf"}]},
+               "files": [{"name": "James_Slopey_Resume_Xaira_Robotics-Engineer.pdf",
+                          "url": "/api/resume-files/xaira-therapeutics_lab-automation-robotics-engineer_5212689007/versions/v2/James_Slopey_Resume_Xaira_Robotics-Engineer.pdf"}]},
               {"name": "v1", "created_at": "…", "files": […]}],
  "history": [{"request_id": 7, "kind": "revision", "feedback": "Lead with…", "status": "running",
               "summary": null, "error": null, "created_at": "…"},
@@ -114,6 +114,11 @@ Re-running after `done`/`failed`/`existing` is allowed and starts a fresh run.
 ## GET /api/resume-files/{folder}/{name}
 Serves a file from `~/resume-building/tailored/<folder>/`. Only `.pdf .md .tex .png .txt`; PDFs and
 images inline. Anything else, path tricks, or missing files → 404.
+New folders are named `<employer>_<short-role>_<posting-id>` (`resumes.folder_name`), e.g.
+`amazon_sde-robotics-early-career_10567489`: parent-company slug (aliases such as Amazon Robotics →
+`amazon`), an abbreviated title slug (≤ 40 chars), and the ATS posting id from the URL (8-hex hash of
+the normalized URL when unrecognised), so two same-title postings never share a folder. The PDF inside
+is named by the resume-tailoring skill: `James_Slopey_Resume_<Employer>_<Role>.pdf`.
 `GET /api/resume-files/{folder}/versions/{version}/{name}` serves snapshot files the same way
 (`version` must match `v<digits>`).
 

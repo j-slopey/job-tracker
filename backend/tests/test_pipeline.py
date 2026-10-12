@@ -16,6 +16,7 @@ from jobtracker.models import JobRow
 BASE = "http://127.0.0.1:8765"
 JSON = {"Origin": BASE, "Content-Type": "application/json"}
 URL = "https://job-boards.greenhouse.io/acme/jobs/1"
+FOLDER = "acme-robotics_robotics-engineer-new-grad_1"  # resumes.folder_name(company, title, URL)
 
 
 class FakeKanban:
@@ -112,9 +113,9 @@ def test_start_resume_creates_task_and_marks_interested(env):
     j = r.json()
     assert j["stage"] == "interested"
     assert j["resume"]["status"] == "queued" and j["resume"]["kanban_task_id"] == "t_00000000"
-    assert j["resume"]["folder"] == "acme-robotics_robotics-engineer"
+    assert j["resume"]["folder"] == FOLDER
     call = kanban.created[0]
-    assert call["workspace"] == tailored / "acme-robotics_robotics-engineer" and call["workspace"].is_dir()
+    assert call["workspace"] == tailored / FOLDER and call["workspace"].is_dir()
     assert URL in call["body"] and "resume-robo" in call["body"] and "ROS2 sim work" in call["body"]
     assert call["key"].startswith(f"jobtracker-resume:{jid}:")
     # second click while queued -> 409, no second task
@@ -143,7 +144,7 @@ def test_refresh_tracks_running_then_done_with_files(env):
     kanban.states[tid] = TaskState("running", "running", None, None)
     app.state.refresh_resumes()
     assert client.get("/api/jobs").json()["jobs"][0]["resume"]["status"] == "running"
-    folder = tailored / "acme-robotics_robotics-engineer"
+    folder = tailored / FOLDER
     for name in ("tailoring-notes.md", "James_Slopey_Resume_Acme.pdf", "posting.md", "x.aux", "build.log"):
         (folder / name).write_text("x")
     kanban.states[tid] = TaskState("done", "done", "Good fit; PDF ready", None)
@@ -162,7 +163,7 @@ def test_refresh_tracks_running_then_done_with_files(env):
     )
     # done -> re-run allowed, into the same folder
     again = client.post(f"/api/jobs/{jid}/resume", headers=JSON, json={}).json()["resume"]
-    assert again["status"] == "queued" and again["folder"] == "acme-robotics_robotics-engineer"
+    assert again["status"] == "queued" and again["folder"] == FOLDER
 
 
 def test_failed_task_surfaces_error(env):
