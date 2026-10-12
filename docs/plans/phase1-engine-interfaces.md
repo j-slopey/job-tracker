@@ -1,159 +1,60 @@
-# Phase 1: the app owns the interfaces, Hermes becomes one engine
+# Phase 1: formal interfaces + Add job by URL
 
-Status: draft for James's review. Branch `feature/engine-interfaces`. No code yet.
+Status: approved scope (2026-10-12). Branch `feature/engine-interfaces`. Hermes stays the only engine; decoupling
+from Hermes is deferred (a possible later project; the earlier draft of this plan is in git history, f975f70).
 
-## 1. Goal / non-goals
+## Goal / non-goals
 
-**Done means:**
-- The app runs and is useful with **no AI engine at all**: browse reports, add jobs by hand, manage the pipeline.
-- Resume tailoring and revisions go through a `ResumeEngine` interface. Hermes Kanban is the first implementation.
-- The interface fits engines that drive a local agent CLI (Claude Code, Codex), which is the path for using a
-  subscription (see §5.1).
-- Reports go through a `ReportSource` interface. The JSON sidecar (schema v1) is the preferred format, and
-  markdown parsing is the fallback.
-- Docs explain how to plug in Hermes, and the repo ships a **generic** resume-tailoring skill template
-  (no James-specific facts).
+**Done means**
+1. `ResumeEngine` interface (`status`, `submit`, `poll`); Hermes Kanban is its one implementation. The app's resume
+   logic no longer knows about Kanban. Engine availability is checked: Tailor / Request changes are disabled with
+   the reason when the `hermes` CLI or the `jobsearch` profile is missing.
+2. The worker instructions (briefs) are editable templates in `backend/jobtracker/briefs/*.md`.
+3. `ReportSource` interface; the JSON sidecar (`report_*.json`, schema v1, written by jobsearch's
+   `write_report.py`) is preferred over the markdown, which stays the fallback.
+4. **Add job by URL**: paste a URL → the app fetches the posting → structured extraction (ATS APIs, JSON-LD) →
+   Haiku 5.5 through Hermes fills the gaps → James reviews a pre-filled form → Add. The posting text is saved.
 
-**Non-goals (later phases):** the native/CLI engines themselves, native discovery, packaging for
-non-technical users, hosting, multiple users, non-LaTeX formats.
+**Non-goals**: other engines, a "no engine" product mode, packaging, renaming `kanban_*` API/DB fields.
 
-## 2. Context
+## Decisions (agreed)
+- Review before adding (never auto-add). Default stage `interested`; `date_found` = day added.
+- Model `claude-haiku-5-5` via `hermes -p jobsearch chat -q` (probe: ~7.5 s, correct JSON on Xaira, 2/2 runs).
+- The LLM runs with `-t todo` (only the todo tool). `-t none` is silently ignored by Hermes and leaves the full
+  toolset on (verified 2026-10-12). Output is validated against a fixed schema; it only pre-fills a form.
+- The **app** fetches the page, not the LLM: http(s) only, every resolved address must be public (no loopback /
+  private / link-local), connect to the checked IP (no DNS-rebinding gap), re-check each redirect (max 5),
+  15 s timeout, 3 MB cap.
+- Duplicate URL (same normalised job_key) → 409 with the existing job id. A manual job later seen in a report
+  merges into one row: stage/notes kept, report fields fill in, `date_found` = the earlier date.
+- Save the posting text (`job_posting` table); passed to the resume worker as a fallback copy.
+- API/DB keep the `kanban_task_id` / `kanban_status` names (no churn for a single engine).
 
-- Hermes coupling in the app today: `kanban.py` (111 lines), `resumes.task_body`/`revision_body`, and the wiring in
-  `app.py`. The DB columns are named after Kanban (`kanban_task_id`, `kanban_status`).
-- The resume "intelligence" lives outside the app, in the `jobsearch` profile's `resume-tailoring` skill and
-  `scope-rules.md`. That material is James-specific.
-- The jobsearch pipeline already writes `report_*.json` sidecars (schema v1, full strings,
-  `status: new|still_open`). The app ignores them for now.
+## Interfaces
+- `backend/jobtracker/engines/base.py`: `EngineStatus`, `ResumeJob`, `RunState`, `EngineError`, `ResumeEngine`
+  (Protocol). `engines/hermes.py`: `HermesKanbanEngine` (wraps `kanban.KanbanClient`).
+- `backend/jobtracker/ingest/sources.py`: `ReportFile`, `ReportSource` (Protocol), `ReportDirSource`.
+- `backend/jobtracker/addjob/`: `fetch.py` (safe fetch), `structured.py` (ATS APIs + JSON-LD), `llm.py`
+  (Hermes one-shot), `extract.py` (orchestrator).
+- HTTP contract: `docs/api.md` (Phase 1 section).
 
-## 3. Architecture
+## Tasks
+| # | Task | Who |
+|---|---|---|
+| 1 | Engines package, briefs as templates, app rewiring, `GET /api/settings` | Cody |
+| 2 | `ReportDirSource` + sidecar parsing + tests | subagent (Sonnet) |
+| 3 | `addjob/` fetch + extraction + LLM, `POST /api/jobs/preview`, `POST /api/jobs`, DB migration | Cody (trust boundary, spawns an agent) |
+| 4 | UI: Add-job dialog (URL → review form → add), engine-unavailable state, `source` badge | subagent (Sonnet) |
+| 5 | Integration: full suite, ruff, build, e2e on a copy of the real DB + live preview of real URLs | Cody |
 
-```
-            ┌──────────── app (FastAPI + React) ─────────────┐
- reports ─▶ │ ReportSource registry ─▶ ingest ─▶ SQLite ◀─▶ API/UI │
-            │                                    │               │
-            │ manual "Add job" ──────────────────┘               │
-            │ ResumeService ─▶ ResumeEngine (one, from config)  │
-            └───────────────────────┬───────────────────────────┘
-                 ┌──────────────────┼────────────────────┐
-           HermesKanbanEngine   NullEngine        (later) ClaudeCodeEngine /
-           (hermes kanban CLI)  ("not set up")    CodexEngine / ApiKeyEngine
-```
+## Verification
+- All existing tests pass (only the `create_app` engine argument changes in fixtures).
+- New tests: engine status/409; sidecar preferred + malformed sidecar falls back; SSRF guard (private IPs,
+  redirects to private, schemes, size cap); ATS parsers on recorded payloads; LLM output validation incl. hostile
+  output; preview/add/dedupe/merge-with-report.
+- Live: preview on Greenhouse, Lever, Ashby, Workday and a generic page; one manual add on a DB copy.
 
-The **app owns the brief**: the instructions sent to an engine (what to make, folder, feedback, honesty rules)
-are app templates. An engine only decides how to run them.
-
-## 4. Interfaces (exact)
-
-```python
-# jobtracker/engines/base.py
-@dataclass(frozen=True)
-class EngineStatus:
-    available: bool
-    reason: str | None          # shown in the UI when not available, e.g. "hermes CLI not found"
-
-@dataclass(frozen=True)
-class ResumeJob:                # what to do; engine-independent
-    kind: Literal["initial", "revision"]
-    job: dict                   # company, title, url, report notes
-    folder: Path                # output folder (also the workspace)
-    brief: str                  # full instructions, rendered by the app from templates
-    parent_handle: str | None   # previous successful run, for engines that support linking
-
-@dataclass(frozen=True)
-class RunState:
-    status: Literal["queued", "running", "done", "failed"]
-    raw_status: str | None      # the engine's own status word, for display/debug
-    summary: str | None
-    error: str | None
-
-class ResumeEngine(Protocol):
-    id: str                     # "hermes", "none", later "claude-code", "codex", "api"
-    label: str
-    def status(self) -> EngineStatus: ...
-    def submit(self, job: ResumeJob, idempotency_key: str) -> str: ...   # opaque handle
-    def poll(self, handle: str) -> RunState: ...
-```
-
-Subprocess engines (later) will need persistent run records so that a restart doesn't orphan a running CLI.
-`submit` returns a handle and `poll` is pull-based, so they fit without changing this interface.
-
-```python
-# jobtracker/ingest/sources.py
-@dataclass(frozen=True)
-class ReportFile:
-    name: str; report_date: str; kind: str; path: Path; fmt: Literal["json", "markdown"]
-
-class ReportSource(Protocol):
-    def list_reports(self) -> list[ReportFile]: ...          # oldest first
-    def parse(self, rf: ReportFile) -> tuple[list[JobRow], list[str]]: ...
-```
-
-`ReportDirSource` lists `report_*.md` and parses the `.json` sidecar when one sits next to the file (full values,
-`status`). Otherwise it falls back to the markdown parser. The Reports page always renders the `.md`.
-
-**DB migration.** `resume_request` gets `engine TEXT`, `engine_handle TEXT` and `engine_status TEXT`, copied from the
-`kanban_*` columns (existing rows become `engine='hermes'`). `job` gets `source TEXT DEFAULT 'report'`.
-
-**API changes** (docs/api.md updated in the same branch):
-- ResumeInfo: `kanban_task_id`/`kanban_status` → `engine`, `engine_handle`, `engine_status`.
-- `GET /api/settings` → `{"engine": {"id", "label", "available", "reason"}}`.
-- `POST /api/jobs` `{url, company, title, where?, pay?, notes?, stage?}` → Job (`source: "manual"`,
-  `date_found` = today, default stage `interested`). It dedupes on the normalised URL. The server never fetches the URL.
-- The resume endpoints return **409 with the engine's reason** when the engine isn't available.
-
-**Config:** `JOBTRACKER_ENGINE=auto|hermes|none` (default `auto`: Hermes when the CLI exists and the `jobsearch`
-profile exists, otherwise `none`).
-
-## 5. Decisions
-
-### 5.1 Subscription sign-in (affects Phase 2, shapes the Phase 1 interface)
-Checked against the providers' own docs:
-- **Anthropic** (code.claude.com/docs/en/legal-and-compliance): third-party apps may **not** offer Claude.ai login or
-  route requests through Free/Pro/Max credentials, and the Agent SDK requires API keys. However, an end user may
-  **sign in to the unmodified Claude Code binary with their own subscription**, and a product may run Claude Code
-  under Anthropic's Commercial Terms (binary unmodified, no reselling or intermediating usage).
-  → A `ClaudeCodeEngine` that runs the user's own signed-in `claude` CLI appears to be the compliant way to use a
-  subscription. Before distributing it, read the Commercial Terms or ask Anthropic.
-- **OpenAI**: "Sign in with ChatGPT" with plan usage exists, but it's a limited trial for approved partners. The Codex
-  CLI supports ChatGPT sign-in for local use → a `CodexEngine` follows the same pattern.
-- An **API-key engine** stays the fallback that always works.
-
-### 5.2 Brief ownership
-The app keeps the instructions as templates (`jobtracker/briefs/*.md`). Hermes still gets `--skill resume-tailoring`,
-and the brief tells any engine to follow `references/`-style honesty rules from the user's own documents. This is
-what lets one brief work across engines later.
-
-### 5.3 Generic skill template
-`integrations/hermes/skills/resume-tailoring/` holds a **de-personalised** copy of the skill. It reads the user's
-inventory, notes and template from configurable paths, and replaces James's scope rules with a user-authored
-`never-claim.md`. James's own profile keeps its personal skill unchanged.
-
-## 6. Tasks
-
-| # | Task | Who | Depends |
-|---|---|---|---|
-| 1 | `engines/` package: base types, `HermesKanbanEngine` (from kanban.py), `NullEngine`, registry/auto-detect; DB migration; `app.py` → ResumeService; briefs → templates; update tests | me (trust boundary) | — |
-| 2 | `ReportDirSource` with JSON sidecar parsing and markdown fallback + tests (fixtures: a real sidecar from the jobsearch test render) | delegate | 1 (interfaces only) |
-| 3 | `POST /api/jobs` manual add + tests | delegate | 1 |
-| 4 | UI: "Add job" form; engine-unavailable state (Tailor/Request changes disabled, with the reason); renamed resume fields; Settings badge | delegate | 1 |
-| 5 | Docs: `docs/engines/hermes.md` setup guide, report schema doc, generic skill template | me (honesty rules need care) | 1 |
-| 6 | Integration: full suite, lint, build, e2e with fake `hermes` and with `JOBTRACKER_ENGINE=none` | me | all |
-
-Tasks 2–4 run in parallel and touch separate files.
-
-## 7. Verification
-
-- The existing 119 tests pass unchanged except for renamed fields.
-- New tests: engine auto-detect; NullEngine → 409 with reason; migration of an existing DB that holds Kanban rows
-  (your real DB copied); a sidecar wins over markdown and `still_open` updates `last_seen`; manual add dedupes and
-  later merges with a report sighting.
-- e2e: `start.sh` against a **copy** of the real data (your 2 done runs keep working, mapped to `engine=hermes`).
-- Commit per task on the branch. Push the branch and ask before merging to `main`.
-
-## 8. Risks / open questions
-
-1. Anthropic's terms for running Claude Code inside another product can change. Re-check before Phase 2.
-2. With the sidecar, ~60 jobs from 10-02 could finally get `last_seen` from 10-06 `still_open` entries. That's a
-   visible data change (good, but expected).
-3. The renamed API fields are a breaking change. That's fine here: the only client is our own UI, shipped in the same branch.
+## Risks
+- Hermes's OAuth subscription path (see chat 2026-10-12) also powers the Haiku extraction call; if Anthropic blocks
+  it, Add-by-URL degrades to structured extraction + manual review (it never fails hard).
+- ATS APIs change without notice; each extractor is optional and falls through to JSON-LD / LLM.
