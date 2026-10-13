@@ -29,6 +29,28 @@ terminal; Ctrl-C stops both. The ports are fixed, so stop any running `start.sh`
 
 New reports are picked up at startup or with the **Rescan reports** button.
 
+### Run in the background at boot (systemd user service)
+
+```bash
+scripts/install-service.sh              # write ~/.config/systemd/user/jobtracker.service, enable + start it (LAN)
+scripts/install-service.sh --local      # same, 127.0.0.1 only
+scripts/install-service.sh --uninstall  # stop, disable, delete
+```
+
+The service runs `scripts/start.sh`, so a restart also installs changed dependencies and rebuilds the UI.
+Re-run the installer after moving the repo or upgrading Node/Python/Hermes (it records their paths).
+Boot start without logging in needs lingering: `sudo loginctl enable-linger $USER` (once).
+
+```bash
+systemctl --user status jobtracker      # running? recent log lines
+systemctl --user restart jobtracker     # serve the latest code (after git pull / merge)
+systemctl --user stop jobtracker        # stop until next boot (start: systemctl --user start jobtracker)
+systemctl --user disable jobtracker     # don't start at boot (undo: systemctl --user enable jobtracker)
+journalctl --user -u jobtracker -f      # follow logs
+```
+
+Stop the service before `scripts/dev.sh` or a manual `start.sh`; they need the same port.
+
 ### Manual steps (fallback)
 
 ```bash
