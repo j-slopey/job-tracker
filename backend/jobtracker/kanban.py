@@ -46,9 +46,14 @@ class TaskState:
     error: str | None
 
 
-def _hermes_bin() -> str:
+def hermes_bin() -> str:
     found = shutil.which("hermes") or str(Path.home() / ".local" / "bin" / "hermes")
     return os.environ.get("JOBTRACKER_HERMES_BIN", found)
+
+
+def clean_env() -> dict[str, str]:
+    """os.environ minus variables that would pin the CLI to another board/task or shadow its venv."""
+    return {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
 
 
 class KanbanClient:
@@ -57,11 +62,11 @@ class KanbanClient:
         self._run = runner
 
     def _cli(self, *args: str) -> dict:
-        argv = [_hermes_bin(), "kanban"]
+        argv = [hermes_bin(), "kanban"]
         if self.board:
             argv += ["--board", self.board]
         argv += list(args)
-        env = {k: v for k, v in os.environ.items() if k not in _STRIP_ENV}
+        env = clean_env()
         try:
             proc = self._run(
                 argv, capture_output=True, text=True, timeout=CLI_TIMEOUT_S, env=env, check=False

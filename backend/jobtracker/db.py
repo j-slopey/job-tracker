@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS job (
     appeal INTEGER,
     note TEXT,
     date_found TEXT NOT NULL,
-    last_seen TEXT NOT NULL
+    last_seen TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'report', -- report | manual (added by URL in the app)
+    added_on TEXT                       -- YYYY-MM-DD a manual job was added (kept when a report sights it)
 );
 CREATE TABLE IF NOT EXISTS job_sighting (
     job_id INTEGER NOT NULL REFERENCES job(id) ON DELETE CASCADE,
@@ -59,10 +61,16 @@ CREATE TABLE IF NOT EXISTS resume_request (
     feedback TEXT,                      -- James's revision request (revision only)
     version_dir TEXT                    -- snapshot taken before this revision, e.g. v2
 );
+CREATE TABLE IF NOT EXISTS job_posting (    -- posting text captured by "Add job by URL"
+    job_id INTEGER PRIMARY KEY REFERENCES job(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
 """
 
 # Columns added after v1; ALTERed into databases created before them.
 _ADDED_COLUMNS = {
+    "job": ["source TEXT NOT NULL DEFAULT 'report'", "added_on TEXT"],
     "resume_request": [
         "kanban_status TEXT",
         "summary TEXT",
@@ -70,7 +78,7 @@ _ADDED_COLUMNS = {
         "kind TEXT NOT NULL DEFAULT 'initial'",
         "feedback TEXT",
         "version_dir TEXT",
-    ]
+    ],
 }
 
 

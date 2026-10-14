@@ -7,6 +7,9 @@ dependencies = ["fastapi", "uvicorn[standard]", "markdown-it-py"]
 [project.optional-dependencies]
 dev = ["pytest", "httpx", "ruff"]
 
+[tool.setuptools.package-data]
+jobtracker = ["briefs/*.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

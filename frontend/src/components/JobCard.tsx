@@ -73,6 +73,11 @@ export default function JobCard({ job }: { job: Job }) {
 
       <div className="card-meta">
         {job.verdict && <span className={`pill pill-${job.verdict.toLowerCase()}`}>{job.verdict}</span>}
+        {job.source === 'manual' && (
+          <span className="chip chip-manual" title="Added by URL, not from a report">
+            manual
+          </span>
+        )}
         {job.pay && <span className="nowrap">{job.pay}</span>}
         {job.where && <span className="muted">{job.where}</span>}
         <span className="muted nowrap">found {job.date_found}</span>

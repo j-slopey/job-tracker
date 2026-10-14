@@ -18,6 +18,8 @@ LOOPBACK = ("127.0.0.1", 50000)  # requests from this machine need no access tok
 LOCAL = {"Origin": "http://localhost:5173", "Content-Type": "application/json"}
 
 JOB_KEYS = {
+    "source",
+    "has_posting_text",
     "id",
     "job_key",
     "url",

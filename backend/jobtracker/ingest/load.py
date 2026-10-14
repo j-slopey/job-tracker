@@ -10,32 +10,19 @@ Rules:
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..config import REPORT_NAME_RE
 from ..models import JobRow
-from . import parse
 from .keys import job_key
-
-_NAME = re.compile(REPORT_NAME_RE)
+from .sources import ReportDirSource, ReportFile, ReportSource
 
 
 def list_report_files(reports_dir: Path) -> list[tuple[Path, str, str]]:
-    """[(path, report_date, kind)] sorted oldest first."""
-    out = []
-    if not reports_dir.is_dir():
-        return out
-    for p in reports_dir.iterdir():
-        m = _NAME.match(p.name)
-        if m and p.is_file():
-            out.append((p, m.group(1), "midweek" if m.group(2) else "weekly"))
-    out.sort(key=lambda t: (t[1], t[2] == "midweek"))
-    return out
+    """[(path, report_date, kind)] sorted oldest first (the .md files; sidecars are found by the source)."""
+    return [(rf.path, rf.report_date, rf.kind) for rf in ReportDirSource(reports_dir).list_reports()]
 
 
 def _fuller(newer: str | None, older: str | None) -> str | None:
@@ -83,10 +70,15 @@ def _merge_rows(rows: list[JobRow]) -> dict[str, tuple[JobRow, set[tuple[str, st
 
 
 def _import_file(
-    conn: sqlite3.Connection, path: Path, report_date: str, kind: str, digest: str, warnings: list[str]
+    conn: sqlite3.Connection, reports: ReportSource, rf: ReportFile, digest: str, warnings: list[str]
 ) -> None:
-    rows, warns = parse.parse_report(path.read_text(encoding="utf-8"))
-    warnings.extend(f"{path.name}: {w}" for w in warns)
+    path, report_date, kind = rf.path, rf.report_date, rf.kind
+    rows, warns = reports.parse(rf)
+    # Sidecar warnings already name their .json file; markdown parser warnings are prefixed here.
+    sidecar_prefix = f"{rf.sidecar.name}: " if rf.sidecar else None
+    warnings.extend(
+        w if sidecar_prefix and w.startswith(sidecar_prefix) else f"{path.name}: {w}" for w in warns
+    )
     now = datetime.now(UTC).isoformat(timespec="seconds")
     conn.execute(
         """INSERT INTO report(filename, report_date, kind, sha256, imported_at) VALUES (?,?,?,?,?)
@@ -139,7 +131,7 @@ def _refresh_jobs(conn: sqlite3.Connection) -> None:
         "AND id NOT IN (SELECT job_id FROM resume_request)"
     )
     jobs = conn.execute(
-        """SELECT j.id, MIN(r.report_date) AS first, MAX(r.report_date) AS last
+        """SELECT j.id, MIN(r.report_date) AS first, MAX(r.report_date) AS last, j.added_on
            FROM job j JOIN job_sighting s ON s.job_id=j.id JOIN report r ON r.id=s.report_id GROUP BY j.id"""
     ).fetchall()
     for j in jobs:
@@ -162,8 +154,8 @@ def _refresh_jobs(conn: sqlite3.Connection) -> None:
                 d["verdict"],
                 d["appeal"],
                 d["note"],
-                j["first"],
-                j["last"],
+                min(j["first"], j["added_on"]) if j["added_on"] else j["first"],  # manual jobs: day added
+                max(j["last"], j["added_on"]) if j["added_on"] else j["last"],
                 j["id"],
             ),
         )
@@ -172,15 +164,16 @@ def _refresh_jobs(conn: sqlite3.Connection) -> None:
 def ingest_all(conn: sqlite3.Connection, reports_dir: Path) -> dict:
     """Import new/changed reports. Returns {"imported", "skipped", "jobs_total", "warnings"}."""
     imported, skipped, warnings = [], [], []
+    source = ReportDirSource(reports_dir)
     with conn:  # one transaction
-        for path, report_date, kind in list_report_files(reports_dir):
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            prev = conn.execute("SELECT sha256 FROM report WHERE filename=?", (path.name,)).fetchone()
+        for rf in source.list_reports():
+            digest = source.fingerprint(rf)
+            prev = conn.execute("SELECT sha256 FROM report WHERE filename=?", (rf.path.name,)).fetchone()
             if prev and prev["sha256"] == digest:
-                skipped.append(path.name)
+                skipped.append(rf.path.name)
                 continue
-            _import_file(conn, path, report_date, kind, digest, warnings)
-            imported.append(path.name)
+            _import_file(conn, source, rf, digest, warnings)
+            imported.append(rf.path.name)
         if imported:
             _refresh_jobs(conn)
     total = conn.execute("SELECT COUNT(*) AS n FROM job").fetchone()["n"]

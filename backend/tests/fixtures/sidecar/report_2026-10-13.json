@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "report_date": "2026-10-13",
+  "kind": "weekly",
+  "jobs": [
+    {
+      "company": "Acme Robotics",
+      "title": "Controls Engineer",
+      "url": "https://acme.example/jobs/1",
+      "section": "Top picks",
+      "source": "card",
+      "where": "Boulder, CO · onsite three days a week, with occasional travel to the Louisville test facility and customer sites",
+      "pay": "$120,000 - $140,000",
+      "labels": ["remote ok"],
+      "verdict": "Strong",
+      "appeal": 5,
+      "fit": "Matches the ROS2 work.",
+      "note": "Needs a bit more PLC experience than the resume shows, so lead with the testbed.",
+      "resume": "resume-robo",
+      "status": "new"
+    },
+    {
+      "company": "Globex",
+      "title": "Data Analyst",
+      "url": "https://globex.example/jobs/7",
+      "section": "Still open",
+      "source": "table",
+      "where": "Denver, CO · hybrid, three days on site",
+      "pay": "$90,000",
+      "labels": ["hiring post"],
+      "verdict": "Good",
+      "appeal": 3,
+      "fit": "",
+      "note": "Wants SQL; the table cell is cut at about 28 chars but the sidecar keeps the whole sentence.",
+      "resume": null,
+      "status": "still_open"
+    }
+  ]
+}

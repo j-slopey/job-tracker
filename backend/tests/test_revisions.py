@@ -7,7 +7,7 @@ import pytest
 from jobtracker.kanban import TaskState
 from tests.test_pipeline import JSON, env  # noqa: F401  (pytest fixture re-export)
 
-FOLDER = "acme-robotics_robotics-engineer"
+FOLDER = "acme-robotics_robotics-engineer-new-grad_1"
 PDF = "James_Slopey_Resume_Acme.pdf"
 
 

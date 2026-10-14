@@ -7,18 +7,22 @@ import logging
 import re
 import threading
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from . import config, db, resumes
+from .addjob import extract as addjob
+from .addjob import llm as addjob_llm
+from .addjob.fetch import MAX_URL, BlockedURL
+from .engines import EngineError, ResumeEngine, ResumeJob, default_engine
 from .ingest import load
-from .kanban import KanbanClient, KanbanError
+from .ingest.keys import job_key
 from .render import render_markdown
 from .security import LocalOnlyMiddleware, load_or_create_token
 
@@ -36,7 +40,8 @@ log = logging.getLogger("uvicorn.error")  # uvicorn configures this one, so INFO
 
 _JOBS_SQL = """
 SELECT j.id, j.job_key, j.url, j.company, j.title, j.where_, j.pay, j.labels, j.verdict, j.appeal,
-       j.note, j.date_found, j.last_seen,
+       j.note, j.date_found, j.last_seen, j.source,
+       EXISTS (SELECT 1 FROM job_posting p WHERE p.job_id = j.id) AS has_posting_text,
        (SELECT COUNT(DISTINCT s.report_id) FROM job_sighting s WHERE s.job_id = j.id) AS report_count,
        u.status AS stage, u.notes AS notes, u.updated_at AS stage_updated_at
 FROM job j LEFT JOIN job_user u ON u.job_id = j.id
@@ -55,6 +60,10 @@ FROM job_sighting s JOIN report r ON r.id = s.report_id
 
 _NOT_BUILT = "frontend not built: run npm run build in frontend/"
 MAX_FEEDBACK = 4000
+# POST /api/jobs field limits (docs/api.md)
+_NEW_JOB_LIMITS = {"url": MAX_URL, "company": 200, "title": 200, "where": 300, "pay": 300, "notes": 4000,
+                   "posting_text": 100_000}  # fmt: skip
+_NEW_JOB_REQUIRED = ("url", "company", "title")
 
 
 def _now() -> str:
@@ -152,16 +161,18 @@ def create_app(
     reports_dir: Path | None = None,
     static_dir: Path | None = None,
     access_token: str | None = None,
-    kanban_client: KanbanClient | None = None,
+    engine: ResumeEngine | None = None,
     tailored_dir: Path | None = None,
     poll_interval: float | None = 20.0,
+    previewer: Callable[[str], dict] | None = None,
 ) -> FastAPI:
     db_path = db_path if db_path is not None else config.db_path()
     reports_dir = reports_dir if reports_dir is not None else config.reports_dir()
     if static_dir is None:
         static_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     tailored = tailored_dir if tailored_dir is not None else resumes.tailored_root()
-    kanban = kanban_client if kanban_client is not None else KanbanClient()
+    engine = engine if engine is not None else default_engine()
+    previewer = previewer if previewer is not None else addjob.preview
 
     conn = db.connect(db_path)
     lock = threading.Lock()
@@ -199,6 +210,8 @@ def create_app(
                     "last_seen": r["last_seen"],
                     "sections": sections.get(r["id"], []),
                     "report_count": r["report_count"],
+                    "source": r["source"] or "report",
+                    "has_posting_text": bool(r["has_posting_text"]),
                     "stage": stage,
                     "notes": r["notes"],
                     "stage_updated_at": r["stage_updated_at"],
@@ -216,7 +229,7 @@ def create_app(
     # ---- resume requests --------------------------------------------------------------------------
 
     def refresh_resumes() -> None:
-        """Pull status of queued/running requests from Kanban. CLI calls happen outside the lock."""
+        """Pull status of queued/running requests from the engine. Engine calls happen outside the lock."""
         with lock:
             active = conn.execute(
                 "SELECT id, kanban_task_id FROM resume_request "
@@ -224,15 +237,15 @@ def create_app(
             ).fetchall()
         for req in active:
             try:
-                state = kanban.show(req["kanban_task_id"])
-            except KanbanError as e:
+                state = engine.poll(req["kanban_task_id"])
+            except EngineError as e:
                 log.warning("resume request %s: %s", req["id"], e)
                 continue
             with lock, conn:
                 conn.execute(
                     "UPDATE resume_request SET status_cache=?, kanban_status=?, summary=?, error=?, "
                     "updated_at=? WHERE id=?",
-                    (state.status, state.kanban_status, state.summary, state.error, _now(), req["id"]),
+                    (state.status, state.raw_status, state.summary, state.error, _now(), req["id"]),
                 )
 
     def poll_loop() -> None:
@@ -334,6 +347,86 @@ def create_app(
     def list_jobs() -> dict:
         return {"jobs": fetch_jobs()}
 
+    @app.get("/api/settings")
+    def settings() -> dict:
+        st = engine.status()
+        llm_ok, _ = addjob_llm.status()
+        return {
+            "engine": {
+                "id": engine.id,
+                "label": engine.label,
+                "available": st.available,
+                "reason": st.reason,
+            },
+            "extract_llm": {"available": llm_ok, "model": addjob_llm.MODEL},
+        }
+
+    def tracked_job_id(url: str) -> int | None:
+        with lock:
+            row = conn.execute("SELECT id FROM job WHERE job_key=?", (job_key(url, "", ""),)).fetchone()
+        return row["id"] if row else None
+
+    @app.post("/api/jobs/preview")
+    def preview_job(payload: Annotated[dict, Body()]) -> dict:
+        url = payload.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise HTTPException(422, "url is required")
+        url = url.strip()
+        try:
+            result = previewer(url)  # slow (network + model); runs in the threadpool, without the DB lock
+        except BlockedURL as e:
+            raise HTTPException(422, str(e)) from None
+        result["existing_job_id"] = tracked_job_id(url)
+        return result
+
+    @app.post("/api/jobs", status_code=201)
+    def create_job(payload: Annotated[dict, Body()]):
+        unknown = set(payload) - set(_NEW_JOB_LIMITS) - {"stage"}
+        if unknown:
+            raise HTTPException(422, f"unknown fields: {sorted(unknown)}")
+        vals: dict[str, str | None] = {}
+        for name, limit in _NEW_JOB_LIMITS.items():
+            v = payload.get(name)
+            if v is not None and not isinstance(v, str):
+                raise HTTPException(422, f"{name} must be a string")
+            v = v.strip() if v else None
+            if name in _NEW_JOB_REQUIRED and not v:
+                raise HTTPException(422, f"{name} is required")
+            if v and len(v) > limit:
+                raise HTTPException(422, f"{name} is limited to {limit} characters")
+            vals[name] = v or None
+        url = vals["url"] or ""
+        if not url.lower().startswith(("http://", "https://")):
+            raise HTTPException(422, "url must start with http:// or https://")
+        stage = payload.get("stage", "interested")
+        if stage not in STAGES:
+            raise HTTPException(422, f"stage must be one of {list(STAGES)}")
+        key = job_key(url, vals["company"] or "", vals["title"] or "")
+        today = date.today().isoformat()  # local date, like the report file names
+        with lock, conn:
+            row = conn.execute("SELECT id FROM job WHERE job_key=?", (key,)).fetchone()
+            if row:
+                return JSONResponse(
+                    {"detail": "already tracked", "existing_job_id": row["id"]}, status_code=409
+                )
+            job_id = conn.execute(
+                "INSERT INTO job(job_key, url, company, title, where_, pay, date_found, last_seen, source, "
+                "added_on) VALUES (?,?,?,?,?,?,?,?,'manual',?)",
+                (key, url, vals["company"], vals["title"], vals["where"], vals["pay"], today, today, today),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO job_user(job_id, status, notes, updated_at) VALUES (?,?,?,?)",
+                (job_id, stage, vals["notes"], _now()),
+            )
+            if vals["posting_text"]:
+                conn.execute(
+                    "INSERT INTO job_posting(job_id, text, fetched_at) VALUES (?,?,?)",
+                    (job_id, vals["posting_text"], _now()),
+                )
+        log.info("manual job %s added (%s)", job_id, key)
+        assert job_id is not None
+        return one_job(job_id)
+
     @app.patch("/api/jobs/{job_id}")
     def update_job(job_id: int, patch: Annotated[dict, Body()]) -> dict:
         one_job(job_id)  # 404 first
@@ -356,11 +449,16 @@ def create_app(
                 conn.execute("UPDATE job_user SET notes=? WHERE job_id=?", (notes, job_id))
         return one_job(job_id)
 
+    def require_engine() -> None:
+        st = engine.status()
+        if not st.available:
+            raise HTTPException(409, st.reason or "the resume engine is unavailable")
+
     def launch(job: dict, *, kind: str, folder: str, body_for, feedback: str | None = None,
                parent: str | None = None) -> dict:  # fmt: skip
-        """Reserve a request row, (revision: snapshot the draft), create the Kanban task.
+        """Reserve a request row, (revision: snapshot the draft), submit the run to the engine.
 
-        The row is reserved first (as 'queued') so a double-click gets 409; the CLI runs without the DB
+        The row is reserved first (as 'queued') so a double-click gets 409; the engine runs without the DB
         lock. The idempotency key is unique per request: a counter would collide with old Kanban tasks
         if the DB were ever reset, and Kanban would hand back the old task.
         """
@@ -386,19 +484,17 @@ def create_app(
             title = (
                 f"{'Revise' if kind == 'revision' else 'Tailor'} resume: {job['company']} — {job['title']}"
             )
-            args = {"title": title, "body": body_for(folder_path, snapshot), "workspace": folder_path,
-                    "idempotency_key": key}  # fmt: skip
-            try:
-                task_id = kanban.create_resume_task(**args, parent=parent)
-            except KanbanError:
-                if not parent:
-                    raise
-                # The parent card may have been archived or deleted; the link is a nice-to-have.
-                log.warning(
-                    "resume request %s: create with --parent %s failed; retrying without", req_id, parent
+            handle = engine.submit(
+                ResumeJob(
+                    kind=kind,
+                    title=title,
+                    brief=body_for(folder_path, snapshot),
+                    workspace=folder_path,
+                    idempotency_key=key,
+                    parent_handle=parent,
                 )
-                task_id = kanban.create_resume_task(**args)
-        except (KanbanError, OSError) as e:
+            )
+        except (EngineError, OSError) as e:
             if snapshot:
                 resumes.remove_version(folder_path, snapshot)
             with lock, conn:
@@ -408,7 +504,7 @@ def create_app(
             conn.execute(
                 "UPDATE resume_request SET kanban_task_id=?, kanban_status='ready', version_dir=?, "
                 "updated_at=? WHERE id=?",
-                (task_id, snapshot, _now(), req_id),
+                (handle, snapshot, _now(), req_id),
             )
             # Asking for a resume implies interest: pull the job out of 'found'.
             conn.execute("INSERT OR IGNORE INTO job_user(job_id, status) VALUES (?, 'found')", (job_id,))
@@ -416,7 +512,7 @@ def create_app(
                 "UPDATE job_user SET status='interested', updated_at=? WHERE job_id=? AND status='found'",
                 (_now(), job_id),
             )
-        log.info("resume %s request %s: kanban task %s for job %s", kind, req_id, task_id, job_id)
+        log.info("resume %s request %s: %s run %s for job %s", kind, req_id, engine.id, handle, job_id)
         return one_job(job_id)
 
     def require_url(job: dict) -> None:
@@ -427,15 +523,26 @@ def create_app(
     def start_resume(job_id: int) -> dict:
         job = one_job(job_id)
         require_url(job)
+        require_engine()
         current = job["resume"]
         if current and current["status"] in ACTIVE_RESUME:
             raise HTTPException(409, "a resume run for this job is already in progress")
         # Re-runs write into the folder that already exists for this posting, so files stay together.
-        folder = (current or {}).get("folder") or resumes.folder_name(job["company"], job["title"])
+        folder = (current or {}).get("folder") or resumes.folder_name(
+            job["company"], job["title"], job["url"]
+        )
         with lock:
             notes = _report_notes(conn, job)
-        return launch(job, kind="initial", folder=folder,
-                      body_for=lambda path, _snap: resumes.task_body(job, path, notes))  # fmt: skip
+            posting = conn.execute("SELECT text FROM job_posting WHERE job_id=?", (job_id,)).fetchone()
+
+        def body(path: Path, _snap: str | None) -> str:
+            copy = None
+            if posting:  # a fallback for the worker if the live page closes or blocks it
+                copy = path / resumes.POSTING_COPY
+                copy.write_text(f"Source: {job['url']}\n\n{posting['text']}\n", encoding="utf-8")
+            return resumes.task_body(job, path, notes, posting_copy=copy)
+
+        return launch(job, kind="initial", folder=folder, body_for=body)
 
     @app.post("/api/jobs/{job_id}/resume/revise")
     def revise_resume(job_id: int, payload: Annotated[dict, Body()]) -> dict:
@@ -447,6 +554,7 @@ def create_app(
         if len(feedback) > MAX_FEEDBACK:
             raise HTTPException(422, f"feedback is limited to {MAX_FEEDBACK} characters")
         require_url(job)
+        require_engine()
         current = job["resume"]
         if current and current["status"] in ACTIVE_RESUME:
             raise HTTPException(409, "a resume run for this job is already in progress")
@@ -458,8 +566,8 @@ def create_app(
         )
         if not revisable or not current["files"]:
             raise HTTPException(409, "there is no finished resume to revise yet")
-        # Link to the last card that finished, so its completion summary reaches the worker (Kanban
-        # parent handoff). None for folders that predate the app.
+        # Link to the last run that finished, so its completion summary reaches the worker (a Kanban
+        # parent handoff for Hermes). None for folders that predate the app.
         with lock:
             row = conn.execute(
                 "SELECT kanban_task_id FROM resume_request WHERE job_id=? AND kanban_status='done' "

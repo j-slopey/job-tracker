@@ -56,9 +56,9 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
 - `resume`: `null` or a **ResumeInfo** object:
 ```json
 {"request_id": 3, "status": "running", "kanban_task_id": "t_ab12cd34", "kanban_status": "running",
- "folder": "xaira_lab-automation-robotics-engineer",
- "files": [{"name": "James_Slopey_Resume_Xaira.pdf",
-            "url": "/api/resume-files/xaira_lab-automation-robotics-engineer/James_Slopey_Resume_Xaira.pdf"}],
+ "folder": "xaira-therapeutics_lab-automation-robotics-engineer_5212689007",
+ "files": [{"name": "James_Slopey_Resume_Xaira_Robotics-Engineer.pdf",
+            "url": "/api/resume-files/xaira-therapeutics_lab-automation-robotics-engineer_5212689007/James_Slopey_Resume_Xaira_Robotics-Engineer.pdf"}],
  "summary": null, "error": null, "updated_at": "2026-10-07T07:12:00+00:00"}
 ```
   - `status`: `queued` (task waiting for the dispatcher) | `running` | `done` | `failed` (blocked, crashed,
@@ -73,8 +73,8 @@ All jobs, sorted by `date_found` desc, then verdict (Strong, Good, Reach, null),
 ```json
 {"kind": "revision", "revision": 2, "feedback": "Lead with the Gazebo plugin; drop iCode",
  "versions": [{"name": "v2", "created_at": "2026-10-09T01:00:00+00:00",
-               "files": [{"name": "James_Slopey_Resume_Xaira.pdf",
-                          "url": "/api/resume-files/xaira_lab-automation-robotics-engineer/versions/v2/James_Slopey_Resume_Xaira.pdf"}]},
+               "files": [{"name": "James_Slopey_Resume_Xaira_Robotics-Engineer.pdf",
+                          "url": "/api/resume-files/xaira-therapeutics_lab-automation-robotics-engineer_5212689007/versions/v2/James_Slopey_Resume_Xaira_Robotics-Engineer.pdf"}]},
               {"name": "v1", "created_at": "…", "files": […]}],
  "history": [{"request_id": 7, "kind": "revision", "feedback": "Lead with…", "status": "running",
               "summary": null, "error": null, "created_at": "…"},
@@ -114,8 +114,70 @@ Re-running after `done`/`failed`/`existing` is allowed and starts a fresh run.
 ## GET /api/resume-files/{folder}/{name}
 Serves a file from `~/resume-building/tailored/<folder>/`. Only `.pdf .md .tex .png .txt`; PDFs and
 images inline. Anything else, path tricks, or missing files → 404.
+New folders are named `<employer>_<short-role>_<posting-id>` (`resumes.folder_name`), e.g.
+`amazon_sde-robotics-early-career_10567489`: parent-company slug (aliases such as Amazon Robotics →
+`amazon`), an abbreviated title slug (≤ 40 chars), and the ATS posting id from the URL (8-hex hash of
+the normalized URL when unrecognised), so two same-title postings never share a folder. The PDF inside
+is named by the resume-tailoring skill: `James_Slopey_Resume_<Employer>_<Role>.pdf`.
 `GET /api/resume-files/{folder}/versions/{version}/{name}` serves snapshot files the same way
 (`version` must match `v<digits>`).
+
+## Phase 1 additions
+
+### Job object: new fields
+- `source`: `"report"` (from a weekly report) | `"manual"` (added by URL in the app). A manual job that later
+  appears in a report keeps `"manual"`.
+- `has_posting_text`: boolean — a copy of the posting text was saved when the job was added.
+Manual jobs have `verdict`, `appeal`, `note` = null, `labels` = [], `sections` = [], `report_count` = 0 until a
+report sights them.
+
+### GET /api/settings
+```json
+{"engine": {"id": "hermes", "label": "Hermes (jobsearch profile)", "available": true, "reason": null},
+ "extract_llm": {"available": true, "model": "claude-haiku-5-5"}}
+```
+When `engine.available` is false, `reason` is a sentence for the UI (e.g. `"hermes CLI not found"`) and the
+UI disables Tailor / Re-run / Request changes with that reason as the tooltip. Fetched once at startup.
+
+### Resume endpoints when the engine is unavailable
+`POST /api/jobs/{id}/resume` and `/resume/revise` return **409** `{"detail": "<engine reason>"}`.
+
+### POST /api/jobs/preview
+Body `{"url": "https://…"}`. Fetches the posting and extracts fields. **Does not create anything.** Slow:
+typically 1–15 s (up to ~60 s); the UI shows a spinner and uses a 90 s client timeout.
+```json
+{"draft": {"url": "https://job-boards.greenhouse.io/xairatherapeutics/jobs/5212689007",
+           "company": "Xaira Therapeutics", "title": "Lab Automation - Robotics Engineer",
+           "where": "South San Francisco, California, United States (onsite)",
+           "pay": "$150,000 - $180,000", "closed": false,
+           "posting_text": "…plain text of the posting, up to 100k chars…"},
+ "sources": ["greenhouse-api", "llm"],
+ "warnings": [],
+ "existing_job_id": null}
+```
+- Any `draft` field except `url` may be null/empty when it couldn't be found; the form must let James type it.
+- `sources`: which extractors contributed, in order (`greenhouse-api`, `lever-api`, `ashby-api`,
+  `workday-api`, `json-ld`, `llm`). Empty when nothing worked.
+- `warnings`: human-readable, shown above the form (e.g. "Couldn't fetch the page: HTTP 404 — fill in the
+  fields yourself", "The posting looks closed").
+- `existing_job_id`: id of a job with the same normalised URL, if any (the UI shows "Already tracked" with a
+  link instead of the Add button).
+- `draft.url` is the URL as given (trimmed), not the redirect target.
+- **422** if the URL is not http(s), longer than 2000 chars, or points at a private/loopback address.
+  A fetch failure is **not** an error: 200 with an empty draft + a warning, so the form becomes manual entry.
+
+### POST /api/jobs
+Body:
+```json
+{"url": "https://…", "company": "Xaira Therapeutics", "title": "Lab Automation - Robotics Engineer",
+ "where": "…", "pay": "…", "notes": "…", "stage": "interested", "posting_text": "…"}
+```
+`url`, `company`, `title` required (non-empty after trim; company/title ≤ 200 chars, url ≤ 2000, http(s));
+`where`/`pay` optional ≤ 300 chars; `notes` optional ≤ 4000; `stage` optional, one of the stages, default
+`interested`; `posting_text` optional ≤ 100 000 chars. Returns **201** with the full Job object
+(`source: "manual"`, `date_found` = `last_seen` = today, local date).
+- **409** `{"detail": "already tracked", "existing_job_id": 12}` when the normalised URL is already a job.
+- **422** on validation errors.
 
 ## POST /api/rescan
 Body `{}`. Calls `jobtracker.ingest.load.ingest_all(conn, config.reports_dir())`.

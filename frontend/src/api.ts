@@ -79,6 +79,50 @@ export interface Job {
   notes: string | null
   stage_updated_at: string | null
   resume: ResumeInfo | null
+  // Phase 1
+  source: 'report' | 'manual'
+  has_posting_text: boolean
+}
+
+export interface EngineInfo {
+  id: string
+  label: string
+  available: boolean
+  reason: string | null // a sentence for the UI when not available
+}
+
+export interface Settings {
+  engine: EngineInfo
+  extract_llm: { available: boolean; model: string | null }
+}
+
+/** What the server could read from a posting. Everything except `url` may be null/empty. */
+export interface PreviewDraft {
+  url: string
+  company: string | null
+  title: string | null
+  where: string | null
+  pay: string | null
+  closed: boolean
+  posting_text: string | null
+}
+
+export interface PreviewResult {
+  draft: PreviewDraft
+  sources: string[]
+  warnings: string[]
+  existing_job_id: number | null
+}
+
+export interface NewJob {
+  url: string
+  company: string
+  title: string
+  where?: string
+  pay?: string
+  notes?: string
+  stage?: Stage
+  posting_text?: string
 }
 
 export type ReportKind = 'weekly' | 'midweek'
@@ -106,18 +150,53 @@ export interface RescanResult {
   warnings: string[]
 }
 
-async function errorFromResponse(res: Response): Promise<Error> {
+/** A non-2xx response. `message` is "<status> <detail>" (as before); `detail` is the server's text alone. */
+export class ApiError extends Error {
+  status: number
+  detail: string
+  /** Top-level `existing_job_id` of a 409 from POST /api/jobs. */
+  existingJobId: number | null
+
+  constructor(status: number, detail: string, existingJobId: number | null = null) {
+    super(`${status}${detail ? ` ${detail}` : ''}`)
+    this.name = 'ApiError'
+    this.status = status
+    this.detail = detail
+    this.existingJobId = existingJobId
+  }
+}
+
+// FastAPI validation errors arrive as a list of {loc, msg}; make them readable.
+function formatDetail(d: unknown): string {
+  if (typeof d === 'string') return d
+  if (Array.isArray(d)) {
+    const parts = d.map((item: unknown) => {
+      if (item && typeof item === 'object' && 'msg' in item) {
+        const { loc, msg } = item as { loc?: unknown; msg: unknown }
+        const field = Array.isArray(loc) ? loc.filter((p) => p !== 'body').join('.') : ''
+        return field ? `${field}: ${String(msg)}` : String(msg)
+      }
+      return JSON.stringify(item)
+    })
+    return parts.join('; ')
+  }
+  return JSON.stringify(d)
+}
+
+async function errorFromResponse(res: Response): Promise<ApiError> {
   let detail = res.statusText
+  let existingJobId: number | null = null
   try {
     const body: unknown = await res.json()
-    if (body && typeof body === 'object' && 'detail' in body) {
-      const d = (body as { detail: unknown }).detail
-      detail = typeof d === 'string' ? d : JSON.stringify(d)
+    if (body && typeof body === 'object') {
+      if ('detail' in body) detail = formatDetail((body as { detail: unknown }).detail)
+      const id = (body as { existing_job_id?: unknown }).existing_job_id
+      if (typeof id === 'number') existingJobId = id
     }
   } catch {
     // body was not JSON; keep statusText
   }
-  return new Error(`${res.status}${detail ? ` ${detail}` : ''}`)
+  return new ApiError(res.status, detail, existingJobId)
 }
 
 export const AUTH_MESSAGE =
@@ -132,12 +211,32 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 // The backend rejects mutating calls without Content-Type: application/json (403).
-function sendJson<T>(url: string, method: 'POST' | 'PATCH', body: unknown): Promise<T> {
+function sendJson<T>(
+  url: string,
+  method: 'POST' | 'PATCH',
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   return request<T>(url, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
+}
+
+export function getSettings(): Promise<Settings> {
+  return request<Settings>('/api/settings')
+}
+
+/** Fetches + extracts a posting; creates nothing. Slow (1 to 60 s): pass a signal to cancel. */
+export function previewJob(url: string, signal?: AbortSignal): Promise<PreviewResult> {
+  return sendJson<PreviewResult>('/api/jobs/preview', 'POST', { url }, signal)
+}
+
+/** 201 -> the new Job. 409 -> ApiError with status 409 and `existingJobId`. */
+export function createJob(body: NewJob): Promise<Job> {
+  return sendJson<Job>('/api/jobs', 'POST', body)
 }
 
 export function updateJob(id: number, patch: { stage?: Stage; notes?: string }): Promise<Job> {

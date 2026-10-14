@@ -9,6 +9,8 @@ export interface JobsStore {
   refresh: () => Promise<void>
   /** Replace one job in local state with the server's copy (e.g. from a PATCH response). */
   applyJob: (job: Job) => void
+  /** Put a newly created job into local state (replaces it if already present). */
+  addJob: (job: Job) => void
 }
 
 export const JobsContext = createContext<JobsStore | null>(null)

@@ -19,6 +19,11 @@ export default function JobsProvider({ children }: { children: ReactNode }) {
     setJobs((prev) => (prev ? prev.map((j) => (j.id === job.id ? job : j)) : prev))
   }, [])
 
+  const addJob = useCallback((job: Job) => {
+    // New manual jobs are dated today, so the front of the date-desc list is where they belong.
+    setJobs((prev) => (prev ? [job, ...prev.filter((j) => j.id !== job.id)] : prev))
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     getJobs().then(
@@ -38,8 +43,8 @@ export default function JobsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo<JobsStore>(
-    () => ({ jobs, loadError, refresh, applyJob }),
-    [jobs, loadError, refresh, applyJob],
+    () => ({ jobs, loadError, refresh, applyJob, addJob }),
+    [jobs, loadError, refresh, applyJob, addJob],
   )
   return <JobsContext.Provider value={value}>{children}</JobsContext.Provider>
 }
