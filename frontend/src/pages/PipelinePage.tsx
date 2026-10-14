@@ -42,7 +42,10 @@ export default function PipelinePage() {
       {!jobs && !loadError && <p className="state">Loading jobs…</p>}
 
       {jobs && boardCount === 0 && (
-        <p className="state">Nothing in the pipeline yet — mark jobs as Interested on the Found page.</p>
+        <div className="empty">
+          <p className="empty-title">Nothing in the pipeline yet</p>
+          <p>Mark jobs as Interested on the Found page and they will show up here.</p>
+        </div>
       )}
 
       {jobs && (boardCount > 0 || extraCount > 0) && (
@@ -58,6 +61,7 @@ export default function PipelinePage() {
                   {list.map((j) => (
                     <JobCard key={j.id} job={j} />
                   ))}
+                  {list.length === 0 && <p className="column-empty">No jobs</p>}
                 </section>
               )
             })}
